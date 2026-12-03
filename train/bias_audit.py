@@ -11,6 +11,8 @@ Reports TWO key metrics:
 Writes results to artifacts/reports/bias_audit.json.
 """
 
+import argparse
+from functools import partial
 import sys
 import json
 from pathlib import Path
@@ -26,10 +28,11 @@ from tqdm import tqdm
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from configs.paths import ROOT, SPLITS, REPORTS
-from configs.classes import NUM_CLASSES
+from configs.classes import CLASS_NAMES, NUM_CLASSES
 
-def extract_eight_pixel_features(rel_path):
-    abs_path = ROOT / rel_path
+def extract_eight_pixel_features(rel_path, root_dir=ROOT):
+    p = Path(rel_path)
+    abs_path = p if p.is_absolute() else Path(root_dir) / p
     try:
         img = cv2.imread(str(abs_path))
         if img is None:
@@ -45,21 +48,27 @@ def extract_eight_pixel_features(rel_path):
     except Exception:
         return None
 
-def process_features(paths):
-    with ProcessPoolExecutor() as executor:
-        feats = list(tqdm(executor.map(extract_eight_pixel_features, paths, chunksize=250),
+def process_features(paths, root_dir=ROOT, workers=None):
+    fn = partial(extract_eight_pixel_features, root_dir=root_dir)
+    if workers == 1 or len(paths) < 50:
+        return [fn(p) for p in paths]
+    with ProcessPoolExecutor(max_workers=workers) as executor:
+        feats = list(tqdm(executor.map(fn, paths, chunksize=250),
                           total=len(paths), desc="Extracting 8-pixel features"))
     return feats
 
-def run_bias_audit():
-    print("[bias_audit] Loading train and test splits...")
-    train_df = pd.read_csv(SPLITS / 'train.csv')
-    test_df = pd.read_csv(SPLITS / 'test_indist.csv')
+def run_bias_audit(splits_dir=SPLITS, output_json=None, root_dir=ROOT, workers=None):
+    splits_dir = Path(splits_dir)
+    root_dir = Path(root_dir)
+    out_file = Path(output_json) if output_json is not None else (REPORTS / 'bias_audit.json')
+    print(f"[bias_audit] Loading train and test splits from {splits_dir}...")
+    train_df = pd.read_csv(splits_dir / 'train.csv')
+    test_df = pd.read_csv(splits_dir / 'test_indist.csv')
 
     print(f"[bias_audit] Extracting background features for {len(train_df)} train images...")
-    train_feats = process_features(train_df.path.tolist())
+    train_feats = process_features(train_df.path.tolist(), root_dir=root_dir, workers=workers)
     print(f"[bias_audit] Extracting background features for {len(test_df)} test images...")
-    test_feats = process_features(test_df.path.tolist())
+    test_feats = process_features(test_df.path.tolist(), root_dir=root_dir, workers=workers)
 
     # Filter out unreadable samples
     train_valid = [f is not None for f in train_feats]
@@ -129,8 +138,7 @@ def run_bias_audit():
         "not_crop_recall_in_full_audit": round(float(report_all.get('not_crop', {}).get('recall', 0.0)), 4)
     }
 
-    REPORTS.mkdir(parents=True, exist_ok=True)
-    out_file = REPORTS / 'bias_audit.json'
+    out_file.parent.mkdir(parents=True, exist_ok=True)
     with open(out_file, 'w') as f:
         json.dump(audit_results, f, indent=2)
 
@@ -145,6 +153,23 @@ def run_bias_audit():
     print(f"  Background-only Accuracy : {bg_acc_crop * 100:.2f}% (Chance: {chance_crop * 100:.2f}%)")
     print(f"  Flagged Leaked Classes   : {len(leaked_crop)}")
     print("=" * 75)
+    return audit_results
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Dataset 8-pixel border bias audit.")
+    parser.add_argument("--splits_dir", type=str, default=str(SPLITS))
+    parser.add_argument("--output_json", type=str, default=str(REPORTS / 'bias_audit.json'))
+    parser.add_argument("--root_dir", type=str, default=str(ROOT))
+    parser.add_argument("--workers", type=int, default=None)
+    args = parser.parse_args(argv)
+    run_bias_audit(
+        splits_dir=Path(args.splits_dir),
+        output_json=Path(args.output_json),
+        root_dir=Path(args.root_dir),
+        workers=args.workers,
+    )
+
 
 if __name__ == '__main__':
-    run_bias_audit()
+    main()
