@@ -9,7 +9,7 @@ import hashlib
 from pathlib import Path
 import pandas as pd
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 import imagehash
 from concurrent.futures import ProcessPoolExecutor
 from tqdm import tqdm
@@ -25,7 +25,10 @@ def compute_hashes(args):
     try:
         with open(abs_path, 'rb') as f:
             md5_val = hashlib.md5(f.read()).hexdigest()
-        with Image.open(abs_path) as img:
+        with Image.open(abs_path) as raw_img:
+            img = ImageOps.exif_transpose(raw_img)
+            if img is None:
+                img = raw_img
             ph = str(imagehash.phash(img.convert('RGB'), hash_size=8))
         return rel_path, md5_val, ph
     except Exception as e:

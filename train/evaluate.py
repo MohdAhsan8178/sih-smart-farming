@@ -409,6 +409,12 @@ def main(argv: Optional[List[str]] = None) -> None:
         help="Target split to evaluate",
     )
     parser.add_argument("--reports_dir", type=str, default=str(REPORTS), help="Directory for report outputs")
+    parser.add_argument(
+        "--output_dir",
+        type=str,
+        default=None,
+        help=f"Output directory for reports and logits (defaults to {REPORTS})",
+    )
     parser.add_argument("--logits_dir", type=str, default=None, help="Directory for saving pre-softmax logits")
     parser.add_argument("--data_dir", type=str, default=str(ROOT), help="Root directory for relative image paths")
     parser.add_argument("--path_prefix_strip", type=str, default="", help="Prefix to strip from CSV paths")
@@ -418,9 +424,13 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--max_steps", type=int, default=None, help="Cap evaluation steps for smoke testing")
     args = parser.parse_args(argv)
 
-    reports_dir = Path(args.reports_dir)
+    if args.output_dir is not None:
+        reports_dir = Path(args.output_dir)
+        logits_dir = Path(args.logits_dir) if args.logits_dir else reports_dir / "logits"
+    else:
+        reports_dir = Path(args.reports_dir)
+        logits_dir = Path(args.logits_dir) if args.logits_dir else reports_dir.parent / "logits"
     reports_dir.mkdir(parents=True, exist_ok=True)
-    logits_dir = Path(args.logits_dir) if args.logits_dir else reports_dir.parent / "logits"
     logits_dir.mkdir(parents=True, exist_ok=True)
 
     splits_dir = Path(args.splits_dir)
