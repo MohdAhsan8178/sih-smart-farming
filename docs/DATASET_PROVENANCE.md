@@ -280,3 +280,118 @@ Every citation of Model A's in-distribution performance must accompany the cross
 
 
 
+---
+
+## 9. Track 2 V4 Expansion: Public Mendeley Audit, Foreground-SSIM Rice Verification & Rebuilt LOSO Matrix
+
+Track 2 audited three public CC BY 4.0 Mendeley datasets on Kaggle CPU (`mohdahsan8178/aegis-track-2-mendeley-ingest-and-dedup`, `elapsed_seconds = 13917.14`) and built the clean V4 dataset (`mohdahsan8178/aegis-track-2-build-v4-dataset`, `elapsed_seconds = 642.01`; archive `/kaggle/working/v4_additions.tar` = `1,093,591,040` bytes across `5,249` verified images).
+
+### 9.1 Audited Public Mendeley Sources & Verified Licences
+1. **`sugarcane_7class`** (`7fbnxcbnhp`, v2, DOI `10.17632/7fbnxcbnhp.2`, [Mendeley URL](https://data.mendeley.com/datasets/7fbnxcbnhp/2)):
+   - **Licence**: `CC BY 4.0` (`Creative Commons Attribution 4.0 International`, `http://creativecommons.org/licenses/by/4.0`).
+   - **Volume & Audit**: `3,358` readable images across `7` folders (`0` unreadable; `0` matches vs. all `34,677` V3 images; all `7/7` subfolders `PASS`).
+2. **`sugarcane_assam`** (`x98kpjvxxg`, v2, DOI `10.17632/x98kpjvxxg.2`, [Mendeley URL](https://data.mendeley.com/datasets/x98kpjvxxg/2)):
+   - **Licence**: `CC BY 4.0` (`Creative Commons Attribution 4.0 International`, `http://creativecommons.org/licenses/by/4.0`).
+   - **Volume & Confirmed Scrape Rates (`FAIL_GT_2PCT`)**: `5,769` readable images across `9` folders (`0` unreadable). Deliverable 1 4-orientation EXIF-transposed pHash ($\le 6$) + $256 \times 256$ grayscale 4-rot SSIM ($\ge 0.80$) confirmed heavy repackaging of V3 images in `3` subfolders:
+     - `Healthy`: **`679 / 679` (`100.00%`)** matching V3 (`sugarcane_daphal:381`, `sugarcane_thite:298`).
+     - `Yellow Leaf Disease`: **`581 / 678` (`85.6932%`)** matching V3 (`sugarcane_daphal:487`, `sugarcane_thite:94`).
+     - `Mosaic`: **`114 / 611` (`18.6579%`)** matching V3 (`sugarcane_daphal:114`).
+3. **`rice_rifat_full`** (`vwv3nry3wr`, v1, DOI `10.17632/vwv3nry3wr.1`, [Mendeley URL](https://data.mendeley.com/datasets/vwv3nry3wr/1)):
+   - **Licence**: `CC BY 4.0` (`Creative Commons Attribution 4.0 International`, `http://creativecommons.org/licenses/by/4.0`).
+   - **Volume & Provenance**: `21,305` readable images (`2,769` across `8` `Original Dataset` subfolders + `18,536` across `11` `Augmented Dataset` subfolders; `0` unreadable). `Original Dataset/Rice Leaffolder` matched V3 `rice_rifat` **`247 / 247` (`100.00%`)**, confirming `vwv3nry3wr` as the upstream source of V3's `rice_pest_rifat`.
+
+### 9.2 White-Background False-Positive Resolution (`rice_rifat_full` Foreground-Cropped SSIM)
+Deliverable 1 global $256 \times 256$ SSIM flagged `2,957` candidate pairs involving the `3` approved `rice_rifat_full/Original Dataset/` folders (`Healthy`, `Rice Blast`, `Rice Tungro`) against V3 or among those `3` folders, largely because thin rice leaf blades sit on shared pure-white studio backgrounds. Re-verifying all `2,957` pairs with `crop_nonwhite_foreground` (`white_thresh = 235`, `pad_frac = 0.05`, 4-rot $256 \times 256$ grayscale SSIM $\ge 0.80$):
+
+| Match Type | Pairs Re-Checked | True FG Confirmed (`fg_ssim >= 0.80`) | White-BG False Positives (`global >= 0.80, fg < 0.80`) |
+|---|---:|---:|---:|
+| `vs_existing` (vs V3) | 335 | 29 | 306 |
+| `internal_same_folder` | 1,041 | 159 | 882 |
+| `internal_cross_folder` | 1,581 | 125 | 1,456 |
+| **Total** | **2,957** | **313** | **2,644** |
+
+### 9.3 Explicit V4 Ingestion Decisions (`35` Audited Subfolders: `10` Ingested, `25` Rejected)
+
+#### Ingested Subfolders (`10` subfolders -> `5,399` candidate images, `150` dropped, `5,249` retained, `5,058` unique clusters)
+| Dataset | Subfolder | Target Class | Target `source_dataset` | Raw Images | Dropped (Reason Breakdown) | Retained Images | Retained Clusters |
+|---|---|---|---|---:|---|---:|---:|
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Original Dataset/Healthy` | `rice__normal` | `rice_rifat` | 603 | 49 (`fg_internal_cross_folder`: 48, `fg_vs_existing`: 4) | 554 | 547 |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Original Dataset/Rice Blast` | `rice__blast` | `rice_rifat` | 696 | 78 (`fg_internal_cross_folder`: 69, `fg_vs_existing`: 18) | 618 | 592 |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Original Dataset/Rice Tungro` | `rice__tungro` | `rice_rifat` | 239 | 19 (`fg_internal_cross_folder`: 18, `fg_vs_existing`: 5) | 220 | 220 |
+| `sugarcane_7class` | `Diseases/Diseases/BrownRust` | `sugarcane__rust` | `sugarcane_7class` | 509 | 1 (`internal_cross_folder`: 1) | 508 | 508 |
+| `sugarcane_7class` | `Diseases/Diseases/YellowLeaf` | `sugarcane__yellow_leaf` | `sugarcane_7class` | 523 | 1 (`internal_cross_folder`: 1) | 522 | 517 |
+| `sugarcane_7class` | `Dried Leaves/Dried Leaves` | `sugarcane__dried_leaf` | `sugarcane_7class` | 473 | 1 (`internal_cross_folder`: 1) | 472 | 460 |
+| `sugarcane_7class` | `Healthy Leaves/Healthy Leaves` | `sugarcane__healthy` | `sugarcane_7class` | 456 | 1 (`internal_cross_folder`: 1) | 455 | 454 |
+| `sugarcane_assam` | `Grassy Shoot` | `sugarcane__grassy_shoot` | `sugarcane_assam` | 611 | 0 | 611 | 493 |
+| `sugarcane_assam` | `Pokkah Boeng` | `sugarcane__pokkah_boeng` | `sugarcane_assam` | 611 | 0 | 611 | 589 |
+| `sugarcane_assam` | `Red Rot` | `sugarcane__red_rot` | `sugarcane_assam` | 678 | 0 | 678 | 678 |
+| **Total** | **10 subfolders** | **10 classes** | **3 sources** | **5,399** | **150** | **5,249** | **5,058** |
+
+#### Rejected / Excluded Subfolders (`25` subfolders, zero silent drops)
+| Dataset | Subfolder | Images | Rejection Reason Code |
+|---|---|---:|---|
+| `sugarcane_7class` | `Diseases/Diseases/Mawa` | 433 | `OUT_OF_29_TAXONOMY` |
+| `sugarcane_7class` | `Diseases/Diseases/Mites` | 363 | `OUT_OF_29_TAXONOMY` |
+| `sugarcane_7class` | `Diseases/Diseases/RedSpot` | 601 | `OUT_OF_29_TAXONOMY` |
+| `sugarcane_assam` | `Healthy` | 679 | `SCRAPE_GT_2PCT` |
+| `sugarcane_assam` | `Mosaic` | 611 | `SCRAPE_GT_2PCT` |
+| `sugarcane_assam` | `Yellow Leaf Disease` | 678 | `SCRAPE_GT_2PCT` |
+| `sugarcane_assam` | `Red Leaf Spot` | 611 | `OUT_OF_29_TAXONOMY` |
+| `sugarcane_assam` | `Ring Spot` | 679 | `OUT_OF_29_TAXONOMY` |
+| `sugarcane_assam` | `Wilt` | 611 | `OUT_OF_29_TAXONOMY` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Original Dataset/Rice Leaffolder` | 247 | `ALREADY_IN_V3` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Original Dataset/Insect` | 281 | `OUT_OF_29_TAXONOMY` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Original Dataset/Leaf Scald` | 421 | `OUT_OF_29_TAXONOMY` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Original Dataset/Rice` | 16 | `OUT_OF_29_TAXONOMY` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Original Dataset/Rice Stripes` | 266 | `OUT_OF_29_TAXONOMY` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-1/After Augmentation/Healthy` | 3,000 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-1/After Augmentation/Insect` | 2,084 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-1/After Augmentation/Leaf scald` | 1,759 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-1/After Augmentation/Rice Blast` | 2,138 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-1/After Augmentation/Rice Leaffolder` | 1,658 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-1/After Augmentation/Rice Stripes` | 1,818 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-1/After Augmentation/Rice Tungro` | 1,784 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-1/After Augmentation/rice` | 128 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-2/After Augmentation/Healthy` | 995 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-2/After Augmentation/Leaf scald` | 860 | `PRE_AUGMENTED` |
+| `rice_rifat_full` | `Rice Dataset/Rice Dataset/Augmented Dataset/Part-2/After Augmentation/Rice Blast` | 2,312 | `PRE_AUGMENTED` |
+
+### 9.4 Unified V4 L6 Matrix (`20` `LOSO_TESTABLE` vs `9` `UNTESTED`) & Strict L2 LOSO Folds
+Combining V3 clean rows (`33,942` rows across `26,324` clusters after dropping V3's `195` conflicting clusters / `735` rows) with clean Track 2 rows (`5,249` rows across `5,058` clusters) produces **`39,191` rows across `31,382` clusters** (`0` conflicting clusters). Adding `sugarcane_7class`, `sugarcane_assam`, and `rice_rifat` increases `LOSO_TESTABLE` classes from `17` (V3) to **`20` (V4)** and lowers `UNTESTED` classes from `12` to **`9`**.
+
+| Class Name | Raw Images | Unique Clusters | Sources | LOSO Status | Per-Source Breakdown `source:raw(clusters)` |
+|---|---:|---:|---:|---|---|
+| `rice__normal` | 2,973 | 2,838 | 4 | `LOSO_TESTABLE` | `paddy_doctor:1764(1747), rice_rifat:554(547), banglariceleaf:500(390), rice_hasan:155(154)` |
+| `rice__bacterial_leaf_blight` | 2,842 | 1,399 | 4 | `LOSO_TESTABLE` | `rice_sethy:1584(150), banglariceleaf:600(600), paddy_doctor:479(470), rice_mendeley:179(179)` |
+| `rice__bacterial_leaf_streak` | 980 | 974 | 2 | `LOSO_TESTABLE` | `banglariceleaf:600(599), paddy_doctor:380(375)` |
+| `rice__bacterial_panicle_blight` | 337 | 334 | 1 | `UNTESTED` | `paddy_doctor:337(334)` |
+| `rice__blast` | 4,934 | 3,578 | 6 | `LOSO_TESTABLE` | `paddy_doctor:1738(1726), rice_sethy:1440(160), rice_rifat:618(592), banglariceleaf:600(600), rice_mendeley:299(262), dhan_shomadhan:239(238)` |
+| `rice__brown_spot` | 2,960 | 1,524 | 4 | `LOSO_TESTABLE` | `rice_sethy:1600(202), paddy_doctor:965(949), rice_mendeley:266(244), dhan_shomadhan:129(129)` |
+| `rice__downy_mildew` | 620 | 615 | 1 | `UNTESTED` | `paddy_doctor:620(615)` |
+| `rice__tungro` | 2,797 | 1,789 | 4 | `LOSO_TESTABLE` | `rice_sethy:1308(318), paddy_doctor:1088(1077), rice_rifat:220(220), dhan_shomadhan:181(174)` |
+| `rice__hispa` | 1,788 | 1,768 | 2 | `LOSO_TESTABLE` | `paddy_doctor:1594(1579), rice_hasan:194(189)` |
+| `rice__leaf_roller` | 246 | 226 | 1 | `UNTESTED` | `rice_rifat:246(226)` |
+| `rice__yellow_stem_borer` | 1,442 | 1,429 | 1 | `UNTESTED` | `paddy_doctor:1442(1429)` |
+| `sugarcane__healthy` | 1,588 | 1,498 | 4 | `LOSO_TESTABLE` | `sugarcane_daphal:522(472), sugarcane_7class:455(454), sugarcane_thite:417(378), sugarcane_ld_bd:194(194)` |
+| `sugarcane__dried_leaf` | 776 | 610 | 2 | `LOSO_TESTABLE` | `sugarcane_7class:472(460), sugarcane_thite:304(150)` |
+| `sugarcane__mosaic` | 1,032 | 763 | 2 | `LOSO_TESTABLE` | `sugarcane_thite:570(387), sugarcane_daphal:462(376)` |
+| `sugarcane__red_rot` | 1,418 | 1,413 | 3 | `LOSO_TESTABLE` | `sugarcane_assam:678(678), sugarcane_daphal:518(513), sugarcane_ld_bd:222(222)` |
+| `sugarcane__rust` | 1,251 | 1,114 | 3 | `LOSO_TESTABLE` | `sugarcane_daphal:514(444), sugarcane_7class:508(508), sugarcane_thite:229(162)` |
+| `sugarcane__yellow_leaf` | 2,146 | 1,616 | 3 | `LOSO_TESTABLE` | `sugarcane_thite:1119(605), sugarcane_7class:522(517), sugarcane_daphal:505(494)` |
+| `sugarcane__smut` | 175 | 152 | 1 | `UNTESTED` | `sugarcane_thite:175(152)` |
+| `sugarcane__pokkah_boeng` | 798 | 774 | 2 | `LOSO_TESTABLE` | `sugarcane_assam:611(589), sugarcane_thite:187(185)` |
+| `sugarcane__grassy_shoot` | 957 | 839 | 2 | `LOSO_TESTABLE` | `sugarcane_assam:611(493), sugarcane_thite:346(346)` |
+| `sugarcane__brown_spot` | 1,693 | 1,076 | 1 | `UNTESTED` | `sugarcane_thite:1693(1076)` |
+| `sugarcane__banded_chlorosis` | 364 | 220 | 1 | `UNTESTED` | `sugarcane_thite:364(220)` |
+| `sugarcane__sett_rot` | 652 | 642 | 1 | `UNTESTED` | `sugarcane_thite:652(642)` |
+| `wheat__healthy` | 224 | 223 | 2 | `LOSO_TESTABLE` | `wheat_small:122(122), wheat_mendeley:102(101)` |
+| `wheat__yellow_rust` | 799 | 759 | 3 | `LOSO_TESTABLE` | `plantwild:353(314), wheat_small:239(239), wheat_mendeley:207(206)` |
+| `wheat__brown_rust` | 254 | 248 | 2 | `LOSO_TESTABLE` | `wheat_small:128(128), plantwild:126(120)` |
+| `wheat__septoria` | 677 | 640 | 3 | `LOSO_TESTABLE` | `wheat_small:349(349), plantwild:231(194), wheat_mendeley:97(97)` |
+| `wheat__powdery_mildew` | 1,032 | 942 | 3 | `LOSO_TESTABLE` | `kushagra_wheat:600(531), plantwild:271(251), wheat_small:161(161)` |
+| `not_crop` | 1,436 | 1,379 | 1 | `UNTESTED` | `not_crop:1436(1379)` |
+| **Total (`29` classes)** | **39,191** | **31,382** | **—** | **20 / 9** | — |
+
+- **Strict V4 L2 LOSO Folds (`artifacts/audit/track2_v4/v4_folds/`)**: `16` testable sources packed into **`2` folds** (`60 / 60` `(class, source)` pairs tested exactly once; all 5 hard isolation assertions passed; cross-source cluster `[18876]` dropped from train/val):
+  - **Fold 0**: `train = 19,231` (`17,339` clusters), `val = 2,108` (`1,927` clusters), `test_loso = 17,851` (`12,116` clusters); held-out sources: `banglariceleaf, dhan_shomadhan, kushagra_wheat, rice_hasan, rice_mendeley, rice_sethy, sugarcane_7class, sugarcane_assam, sugarcane_daphal, wheat_small`.
+  - **Fold 1**: `train = 17,227` (`12,144` clusters), `val = 2,058` (`1,350` clusters), `test_loso = 14,375` (`13,194` clusters); held-out sources: `paddy_doctor, plantwild, rice_rifat, sugarcane_ld_bd, sugarcane_thite, wheat_mendeley`.

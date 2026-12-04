@@ -1,0 +1,20 @@
+{
+  "id": "mohdahsan8178/aegis-track-2-build-v4-dataset",
+  "title": "AEGIS Track 2 Build V4 Dataset",
+  "code_file": "run_build_v4.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": false,
+  "dataset_sources": [
+    "mohdahsan8178/sih-smart-farming-dataset",
+    "mohdahsan8178/aegis-track2-code"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "mohdahsan8178/aegis-track-2-mendeley-ingest-and-dedup"
+  ],
+  "model_sources": []
+}
