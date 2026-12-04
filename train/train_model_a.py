@@ -56,7 +56,7 @@ from configs.train_config import (
     WARMUP_EPOCHS,
     WEIGHT_DECAY,
 )
-from train.dataset import PlantDataset, build_loaders, seed_worker
+from train.dataset import DEFAULT_NUM_WORKERS, PlantDataset, build_loaders, seed_worker
 from train.model import build_model, get_parameter_groups
 from train.transforms import eval_transform
 
@@ -312,6 +312,9 @@ def get_train_config_dict(args: Optional[argparse.Namespace] = None) -> Dict[str
             "data_dir": args.data_dir,
             "pretrained": args.pretrained,
             "deterministic": getattr(args, "deterministic", False),
+            "transform_preset": getattr(args, "transform_preset", "auto"),
+            "compute_weights_from_train": getattr(args, "compute_weights_from_train", False),
+            "num_workers": getattr(args, "num_workers", DEFAULT_NUM_WORKERS),
         }
         cfg_dict.update({k.upper(): v for k, v in cli_keys.items()})
     return cfg_dict
@@ -458,6 +461,70 @@ def load_class_weights(
     return weight_tensor
 
 
+def parse_storage_root_map(spec: str) -> Optional[Dict[str, str]]:
+    """Parse comma-separated key=path pairs into a storage_root_map dict."""
+    if not spec or not spec.strip():
+        return None
+    mapping: Dict[str, str] = {}
+    for item in spec.split(","):
+        tok = item.strip()
+        if not tok:
+            continue
+        if "=" not in tok:
+            raise ValueError(
+                f"Invalid --storage_root_map entry '{tok}': expected key=path format."
+            )
+        k, v = tok.split("=", 1)
+        key = k.strip()
+        val = v.strip()
+        if not key or not val:
+            raise ValueError(f"Empty key or path in --storage_root_map entry '{tok}'.")
+        mapping[key] = val
+    return mapping or None
+
+
+def compute_fold_class_weights(
+    train_csv_or_df: Union[str, Path, pd.DataFrame],
+    class_names: List[str] = CLASS_NAMES,
+    device: Optional[Union[str, torch.device]] = None,
+) -> torch.Tensor:
+    """Compute fold-aware sqrt inverse-frequency weights allowing 0-count absent classes.
+
+    For present classes (count > 0): raw[i] = sqrt(N_total / (len(present) * counts[i])),
+    then normalized so mean(weights[present]) == 1.0.
+    For absent classes (count == 0): weight[i] = 0.0 (strictly finite).
+    """
+    if isinstance(train_csv_or_df, pd.DataFrame):
+        df = train_csv_or_df
+    else:
+        df = pd.read_csv(Path(train_csv_or_df))
+
+    if "label" not in df.columns:
+        raise ValueError(f"Training manifest must contain 'label' column. Found: {list(df.columns)}")
+
+    labels_series = df["label"].astype(str)
+    unknown = set(labels_series.unique()) - set(class_names)
+    if unknown:
+        raise ValueError(f"Manifest contains classes outside taxonomy: {sorted(unknown)}")
+
+    vc = labels_series.value_counts().to_dict()
+    counts = [int(vc.get(c, 0)) for c in class_names]
+    present = [i for i, cnt in enumerate(counts) if cnt > 0]
+    if not present:
+        raise ValueError("Cannot compute fold class weights: 0 classes have positive sample counts.")
+
+    n_total = sum(counts)
+    n_present = len(present)
+    weights = np.zeros(len(class_names), dtype=np.float32)
+    for i in present:
+        weights[i] = float(np.sqrt(n_total / (n_present * counts[i])))
+
+    present_mean = float(np.mean(weights[present]))
+    weights[present] = weights[present] / present_mean
+    dev = torch.device(device) if isinstance(device, str) else device
+    return torch.tensor(weights, dtype=torch.float32, device=dev)
+
+
 def format_lowest_recall_classes(per_class_recall: Dict[str, float], n: int = 5) -> str:
     """
     Formats the n lowest-recall classes and their values into a compact single line.
@@ -541,6 +608,7 @@ def build_test_loader(
     path_prefix_strip: str = "",
     num_workers: int = 0,
     seed: int = SEED,
+    storage_root_map: Optional[Dict[str, Union[str, Path]]] = None,
 ) -> DataLoader:
     """
     Builds DataLoader for evaluation on test splits using eval_transform identical to validation.
@@ -555,6 +623,7 @@ def build_test_loader(
         enforce_manifest_agreement=False,
         root_dir=root_dir,
         path_prefix_strip=path_prefix_strip,
+        storage_root_map=storage_root_map,
     )
     generator = torch.Generator()
     generator.manual_seed(seed)
@@ -804,6 +873,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--splits_dir", type=str, default=None, help="Directory containing split CSVs (val.csv, test_indist.csv, etc.) for evaluation")
     parser.add_argument("--resume", type=str, default=None, help="Path to checkpoint (.pt) to resume training from")
     parser.add_argument("--class_weights_path", type=str, default=str(SPLITS / "class_weights.json"), help="Path to splits/class_weights.json")
+    parser.add_argument("--compute_weights_from_train", action="store_true", default=False, help="Compute fold-aware class weights directly from train CSV (allows 0-count classes)")
+    parser.add_argument("--storage_root_map", type=str, default="", help="Comma-separated key=path pairs for multi-root manifests (e.g. v3=/kaggle/...,v4_additions=/tmp/...)")
+    parser.add_argument("--transform_preset", type=str, default="auto", choices=["auto", "baseline", "stage2", "e1_color_illum"], help="Training augmentation preset (default: auto)")
+    parser.add_argument("--num_workers", type=int, default=DEFAULT_NUM_WORKERS, help="DataLoader num_workers")
     parser.add_argument("--eval_splits", action="store_true", default=True, help="Evaluate test splits on best checkpoint after training")
     parser.add_argument("--no_eval_splits", dest="eval_splits", action="store_false", help="Skip test split evaluation")
     parser.add_argument("--eval_checkpoint", type=str, default=str(CKPT / "stage1.pt"), help="Path to checkpoint (.pt) to evaluate")
@@ -831,17 +904,25 @@ def main(argv: Optional[List[str]] = None) -> None:
         device = torch.device(args.device)
 
     use_amp = (device.type == "cuda")
-    print(f"[train_model_a] Stage: {args.stage} | Device: {device} | AMP: {use_amp} | Data Dir: {args.data_dir} | Deterministic: {args.deterministic}")
+    storage_root_map = parse_storage_root_map(args.storage_root_map)
+    print(
+        f"[train_model_a] Stage: {args.stage} | Preset: {args.transform_preset} | Device: {device} | "
+        f"AMP: {use_amp} | Data Dir: {args.data_dir} | num_workers: {args.num_workers} | Deterministic: {args.deterministic}"
+    )
 
     # 2. Build DataLoaders (reads CSV manifests)
     train_loader, val_loader = build_loaders(
         train_csv=args.train_csv,
         val_csv=args.val_csv,
         batch_size=args.batch_size,
+        num_workers=args.num_workers,
         stage=args.stage,
+        enforce_manifest_agreement=(not args.compute_weights_from_train),
         root_dir=args.data_dir,
         seed=args.seed,
         path_prefix_strip=args.path_prefix_strip,
+        storage_root_map=storage_root_map,
+        transform_preset=args.transform_preset,
     )
 
     # Dynamic class taxonomy from loader's dataset
@@ -851,6 +932,15 @@ def main(argv: Optional[List[str]] = None) -> None:
     class_names = [None] * num_classes
     for name, idx in class_to_idx.items():
         class_names[idx] = name
+
+    if args.compute_weights_from_train:
+        taxonomy_set = set(class_to_idx.keys())
+        unknown_train = set(train_loader.dataset.labels) - taxonomy_set
+        unknown_val = set(val_loader.dataset.labels) - taxonomy_set
+        if unknown_train or unknown_val:
+            raise ValueError(
+                f"Manifest labels outside taxonomy! train unknown={sorted(unknown_train)}, val unknown={sorted(unknown_val)}"
+            )
     print(f"[train_model_a] Resolved {num_classes} taxonomy classes from manifest.")
 
     # 3. Build Model
@@ -895,18 +985,31 @@ def main(argv: Optional[List[str]] = None) -> None:
     )
     optimizer = AdamW(param_groups)
 
-    # Load class weights reordered strictly to class_names, with sqrt transform and mean=1.0 normalisation
-    class_weights = load_class_weights(
-        weights_path=args.class_weights_path,
-        class_names=class_names,
-        device=device,
-    )
+    # Load or compute fold-aware class weights reordered strictly to class_names
+    if args.compute_weights_from_train:
+        class_weights = compute_fold_class_weights(
+            train_csv_or_df=train_loader.dataset.df,
+            class_names=class_names,
+            device=device,
+        )
+    else:
+        class_weights = load_class_weights(
+            weights_path=args.class_weights_path,
+            class_names=class_names,
+            device=device,
+        )
+    pos = class_weights[class_weights > 0]
+    zero_count_classes = int((class_weights == 0).sum().item())
+    min_pos = float(pos.min().item()) if len(pos) > 0 else 0.0
+    max_pos = float(pos.max().item()) if len(pos) > 0 else 0.0
+    dyn_range = float((pos.max() / pos.min()).item()) if len(pos) > 0 and min_pos > 0.0 else 0.0
     print(
-        f"[train_model_a] Loaded class weights on {device}: "
+        f"[train_model_a] Class weights on {device} (from_train={args.compute_weights_from_train}): "
         f"mean={class_weights.mean().item():.4f}, "
-        f"min={class_weights.min().item():.4f}, "
-        f"max={class_weights.max().item():.4f}, "
-        f"dynamic_range={class_weights.max().item() / class_weights.min().item():.4f}"
+        f"min_pos={min_pos:.4f}, "
+        f"max_pos={max_pos:.4f}, "
+        f"dynamic_range={dyn_range:.4f}, "
+        f"zero_count_classes={zero_count_classes}"
     )
 
     # Criterion: weighted CrossEntropy with label smoothing (LABEL_SMOOTH from configs/train_config.py)

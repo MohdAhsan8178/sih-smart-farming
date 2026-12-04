@@ -18,7 +18,14 @@ from torch.utils.data import DataLoader, Dataset
 
 from configs.paths import ROOT, SPLITS, REPORTS
 from configs.train_config import BATCH_SIZE, IMAGE_SIZE, TILE_SIZE
-from train.transforms import baseline_train_transform, eval_transform, train_transform, IMAGENET_MEAN, IMAGENET_STD
+from train.transforms import (
+    baseline_train_transform,
+    e1_color_illum_transform,
+    eval_transform,
+    train_transform,
+    IMAGENET_MEAN,
+    IMAGENET_STD,
+)
 
 # Sourced constants
 DEFAULT_NUM_WORKERS: int = 0
@@ -44,12 +51,18 @@ class PlantDataset(Dataset):
         enforce_manifest_agreement: bool = False,
         root_dir: Optional[Union[str, Path]] = None,
         path_prefix_strip: str = "",
+        storage_root_map: Optional[Dict[str, Union[str, Path]]] = None,
     ):
         self.root_dir = Path(root_dir) if root_dir is not None else ROOT
         self.transform = transform
         self.is_train = is_train
         self.slicing_factor = max(0, int(slicing_factor))
         self.tile_size = int(tile_size)
+        self.storage_root_map: Optional[Dict[str, Path]] = (
+            {str(k): Path(v) for k, v in storage_root_map.items()}
+            if storage_root_map is not None
+            else None
+        )
 
         # 1. Load DataFrame
         if isinstance(data_source, pd.DataFrame):
@@ -101,9 +114,37 @@ class PlantDataset(Dataset):
         self.labels = self.df['label'].astype(str).tolist()
         self.image_paths = self.df['path'].astype(str).tolist()
 
+        self.storage_roots: Optional[List[str]] = None
+        if self.storage_root_map is not None:
+            if 'storage_root' not in self.df.columns:
+                raise ValueError(
+                    "storage_root_map was provided, but manifest is missing 'storage_root' column."
+                )
+            self.storage_roots = self.df['storage_root'].astype(str).tolist()
+            unknown_roots = sorted(set(self.storage_roots) - set(self.storage_root_map.keys()))
+            if unknown_roots:
+                raise ValueError(
+                    f"Unknown storage_root value(s) in manifest: {unknown_roots}. "
+                    f"Known storage_root_map keys: {sorted(self.storage_root_map.keys())}"
+                )
+
+            # Upfront existence sanity check on up to 10 paths per distinct storage_root
+            checked_per_root: Dict[str, int] = {}
+            for idx, (sr, raw_rel) in enumerate(zip(self.storage_roots, self.image_paths)):
+                cnt = checked_per_root.get(sr, 0)
+                if cnt >= 10:
+                    continue
+                resolved = self._resolve_image_path(idx)
+                if not resolved.exists():
+                    raise RuntimeError(
+                        f"storage_root_map sanity check failed at construction for storage_root='{sr}'. "
+                        f"root='{self.storage_root_map[sr]}', path='{raw_rel}', resolved='{resolved}' does not exist."
+                    )
+                checked_per_root[sr] = cnt + 1
+
         # 1c. Early path-existence check on first 20 stripped paths (fires at
         # construction, never inside a DataLoader worker).
-        if path_prefix_strip:
+        if path_prefix_strip and self.storage_root_map is None:
             check_count = min(20, len(self.image_paths))
             for i in range(check_count):
                 raw_csv_value = self.image_paths[i]
@@ -129,10 +170,28 @@ class PlantDataset(Dataset):
     def __len__(self) -> int:
         return len(self.samples)
 
-    def _load_rgb_image(self, path_str: str) -> np.ndarray:
+    def _resolve_image_path(self, img_idx: int) -> Path:
+        path_str = self.image_paths[img_idx]
         img_path = Path(path_str)
-        if not img_path.is_absolute():
-            img_path = self.root_dir / img_path
+        if img_path.is_absolute():
+            return img_path
+        if self.storage_root_map is not None and self.storage_roots is not None:
+            base_root = self.storage_root_map[self.storage_roots[img_idx]]
+            cand = base_root / img_path
+            if not cand.exists() and path_str.startswith("data/packaged_min/"):
+                stripped = base_root / path_str[len("data/packaged_min/"):]
+                if stripped.exists():
+                    return stripped
+            return cand
+        return self.root_dir / img_path
+
+    def _load_rgb_image(self, path_or_idx: Union[str, int]) -> np.ndarray:
+        if isinstance(path_or_idx, int):
+            img_path = self._resolve_image_path(path_or_idx)
+        else:
+            img_path = Path(path_or_idx)
+            if not img_path.is_absolute():
+                img_path = self.root_dir / img_path
 
         if not img_path.exists():
             raise FileNotFoundError(f"Image path does not exist on disk: {img_path}")
@@ -166,7 +225,7 @@ class PlantDataset(Dataset):
             )
         target = int(self.class_to_idx[label_str])
 
-        img = self._load_rgb_image(path_str)
+        img = self._load_rgb_image(img_idx)
 
         if is_slice:
             img = self._extract_tile_crop(img)
@@ -204,20 +263,35 @@ def build_loaders(
     root_dir: Optional[Union[str, Path]] = None,
     seed: int = 42,
     path_prefix_strip: str = "",
+    storage_root_map: Optional[Dict[str, Union[str, Path]]] = None,
+    transform_preset: str = "auto",
 ) -> Tuple[DataLoader, DataLoader]:
     """
     Constructs train and validation DataLoaders.
-    Stage 1: baseline transforms (mild resize + flip + normalize).
+    Stage 1 / baseline: mild resize + flip + normalize + anti-source transforms.
     Stage 2: full field-conditioned augmentation.
+    e1_color_illum: E1 color/illumination invariance preset.
     """
     train_path = Path(train_csv) if train_csv is not None else (SPLITS / 'train.csv')
     val_path = Path(val_csv) if val_csv is not None else (SPLITS / 'val.csv')
     bs = int(batch_size) if batch_size is not None else BATCH_SIZE
 
-    if stage == 1:
-        train_tf = baseline_train_transform(size=IMAGE_SIZE)
+    if transform_preset == "auto":
+        preset = "baseline" if stage == 1 else "stage2"
     else:
+        preset = transform_preset
+
+    if preset == "baseline":
+        train_tf = baseline_train_transform(size=IMAGE_SIZE)
+    elif preset == "stage2":
         train_tf = train_transform(size=IMAGE_SIZE)
+    elif preset == "e1_color_illum":
+        train_tf = e1_color_illum_transform(size=IMAGE_SIZE)
+    else:
+        raise ValueError(
+            f"Unknown transform_preset '{transform_preset}'. "
+            f"Expected one of: auto, baseline, stage2, e1_color_illum."
+        )
 
     val_tf = eval_transform(size=IMAGE_SIZE)
 
@@ -230,6 +304,7 @@ def build_loaders(
         enforce_manifest_agreement=enforce_manifest_agreement,
         root_dir=root_dir,
         path_prefix_strip=path_prefix_strip,
+        storage_root_map=storage_root_map,
     )
 
     val_ds = PlantDataset(
@@ -241,6 +316,7 @@ def build_loaders(
         enforce_manifest_agreement=enforce_manifest_agreement,
         root_dir=root_dir,
         path_prefix_strip=path_prefix_strip,
+        storage_root_map=storage_root_map,
     )
 
     generator = torch.Generator()
@@ -269,6 +345,9 @@ def build_loaders(
     )
 
     return train_loader, val_loader
+
+
+get_dataloaders = build_loaders
 
 
 def save_augmentation_grid(

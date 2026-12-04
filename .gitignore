@@ -23,5 +23,6 @@ logs/
 kaggle/output/
 kaggle/model_b_package/
 kaggle/track2_code/
+kaggle/track3_code/
 .DS_Store
 **/.DS_Store

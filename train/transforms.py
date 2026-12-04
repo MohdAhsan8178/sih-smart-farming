@@ -157,3 +157,72 @@ def eval_transform(size: int = IMAGE_SIZE) -> A.Compose:
         A.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
         ToTensorV2(),
     ])
+
+
+def e1_color_illum_transform(size: int = IMAGE_SIZE) -> A.Compose:
+    """
+    E1 Color/Illumination invariance preset for cross-source LOSO training.
+    Keeps HUE_SHIFT_LIMIT = 12 (agronomic diagnostic constraint) and adds
+    affine geometry, brightness/contrast, CLAHE, shadow, tone-curve, ToGray,
+    anti-source sensor/compression transforms, and CoarseDropout.
+    """
+    import inspect
+
+    if "size" in inspect.signature(A.RandomResizedCrop.__init__).parameters:
+        rrc_tf = A.RandomResizedCrop(size=(size, size), scale=(0.8, 1.0), p=1.0)
+    else:
+        rrc_tf = A.RandomResizedCrop(height=size, width=size, scale=(0.8, 1.0), p=1.0)
+
+    if "quality_range" in inspect.signature(A.ImageCompression.__init__).parameters:
+        comp_tf = A.ImageCompression(quality_range=(30, 90), p=0.5)
+    else:
+        comp_tf = A.ImageCompression(quality_lower=30, quality_upper=90, p=0.5)
+
+    if "scale_range" in inspect.signature(A.Downscale.__init__).parameters:
+        downscale_tf = A.Downscale(scale_range=(0.7, 0.95), p=0.3)
+    else:
+        downscale_tf = A.Downscale(scale_min=0.7, scale_max=0.95, p=0.3)
+
+    cd_params = inspect.signature(A.CoarseDropout.__init__).parameters
+    if "num_holes_range" in cd_params:
+        dropout_tf = A.CoarseDropout(
+            num_holes_range=(1, 8),
+            hole_height_range=(8, 32),
+            hole_width_range=(8, 32),
+            p=0.4,
+        )
+    else:
+        dropout_tf = A.CoarseDropout(
+            max_holes=8,
+            min_holes=1,
+            max_height=32,
+            max_width=32,
+            min_height=8,
+            min_width=8,
+            p=0.4,
+        )
+
+    return A.Compose([
+        rrc_tf,
+        A.HorizontalFlip(p=0.5),
+        A.Affine(scale=(0.8, 1.2), rotate=(-30, 30), shear=(-8, 8), p=0.7),
+        A.HueSaturationValue(
+            hue_shift_limit=HUE_SHIFT_LIMIT,
+            sat_shift_limit=30,
+            val_shift_limit=25,
+            p=0.7,
+        ),
+        A.RandomBrightnessContrast(brightness_limit=0.3, contrast_limit=0.3, p=0.7),
+        A.CLAHE(clip_limit=3.0, p=0.3),
+        A.RandomShadow(p=0.3),
+        A.RandomToneCurve(scale=0.2, p=0.3),
+        A.ToGray(p=0.05),
+        comp_tf,
+        downscale_tf,
+        A.GaussNoise(p=0.3),
+        A.MotionBlur(blur_limit=5, p=0.2),
+        A.RandomGamma(p=0.3),
+        dropout_tf,
+        A.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
+        ToTensorV2(),
+    ])
