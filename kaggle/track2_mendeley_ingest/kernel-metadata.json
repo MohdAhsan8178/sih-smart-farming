@@ -1,0 +1,18 @@
+{
+  "id": "mohdahsan8178/aegis-track-2-mendeley-ingest-and-dedup",
+  "title": "AEGIS Track 2 Mendeley Ingest and Dedup",
+  "code_file": "run_track2_ingest.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "mohdahsan8178/sih-smart-farming-dataset",
+    "mohdahsan8178/aegis-track2-code"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
