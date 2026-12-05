@@ -4,12 +4,15 @@ Reference: ULTIMATE_IMPLEMENTATION_PLAN_1.md STEP 12.
 """
 
 import argparse
+import inspect
 import json
+import math
 import os
 from pathlib import Path
 import random
 import subprocess
 import sys
+import time
 from typing import Any, Dict, List, Optional, Tuple, Union
 import uuid
 import warnings
@@ -35,6 +38,7 @@ from sklearn.metrics import (
 )
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import OneCycleLR
 from torch.utils.data import DataLoader
@@ -139,7 +143,30 @@ def init_wandb(
         if run_id is not None:
             init_kwargs["id"] = run_id
 
+        wandb_name = getattr(args, "wandb_name", None)
+        if wandb_name:
+            init_kwargs["name"] = str(wandb_name)
+
+        wandb_group = getattr(args, "wandb_group", None)
+        if wandb_group:
+            init_kwargs["group"] = str(wandb_group)
+
+        raw_tags = getattr(args, "wandb_tags", "") or ""
+        tags_list = [t.strip() for t in str(raw_tags).split(",") if t.strip()]
+        if tags_list:
+            init_kwargs["tags"] = tags_list
+
         run = wandb.init(**init_kwargs)
+        if hasattr(wandb, "define_metric"):
+            try:
+                wandb.define_metric("global_step")
+                wandb.define_metric("epoch")
+                for prefix in ("train", "val", "gap", "lr", "sys", "recall"):
+                    wandb.define_metric(f"{prefix}/*", step_metric="epoch")
+                wandb.define_metric("train/step_*", step_metric="global_step")
+            except Exception as e:
+                print(f"[train_model_a] W&B define_metric error ignored: {e}")
+
         active_id = getattr(run, "id", None) if run is not None else run_id
         return active_id or run_id
     except Exception as e:
@@ -178,6 +205,15 @@ def safe_wandb_finish() -> None:
         print(f"[train_model_a] W&B finish error ignored: {e}")
 
 
+def _compute_total_grad_norm(parameters) -> float:
+    """Compute total L2 gradient norm cleanly without clipping."""
+    grads = [p.grad.detach() for p in parameters if p.grad is not None]
+    if not grads:
+        return 0.0
+    total = torch.norm(torch.stack([torch.norm(g, 2.0) for g in grads]), 2.0)
+    return float(total.item())
+
+
 def train_one_epoch(
     model: nn.Module,
     loader: torch.utils.data.DataLoader,
@@ -192,10 +228,17 @@ def train_one_epoch(
     global_step_start: int = 0,
     base_decay: float = EMA_DECAY,
     use_ema_warmup: bool = True,
+    stats_out: Optional[Dict[str, float]] = None,
 ) -> Tuple[float, List[float]]:
     model.train()
     total_loss = 0.0
     step_losses: List[float] = []
+    all_preds: List[int] = []
+    all_targets: List[int] = []
+    raw_grad_norms: List[float] = []
+    n_samples = 0
+    t_epoch_start = time.time()
+
     if scaler is None:
         scaler = torch.amp.GradScaler('cuda', enabled=use_amp)
 
@@ -203,19 +246,27 @@ def train_one_epoch(
         if max_steps is not None and step >= max_steps:
             break
 
-        images = images.to(device, non_blocking=True)
-        targets = targets.to(device, non_blocking=True)
+        batch_n = int(targets.shape[0])
+        n_samples += batch_n
+
+        images_dev = images.to(device, non_blocking=True)
+        targets_dev = targets.to(device, non_blocking=True)
 
         optimizer.zero_grad()
 
         with torch.amp.autocast('cuda', enabled=use_amp):
-            outputs = model(images)
-            loss = criterion(outputs, targets)
+            outputs = model(images_dev)
+            loss = criterion(outputs, targets_dev)
 
         scaler.scale(loss).backward()
         if GRAD_CLIP > 0.0:
             scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=GRAD_CLIP)
+            grad_norm_val = float(torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=GRAD_CLIP).item())
+        else:
+            if use_amp:
+                scaler.unscale_(optimizer)
+            grad_norm_val = _compute_total_grad_norm(model.parameters())
+        raw_grad_norms.append(grad_norm_val)
 
         scaler.step(optimizer)
         scaler.update()
@@ -236,12 +287,63 @@ def train_one_epoch(
         total_loss += loss_val
         step_losses.append(loss_val)
 
+        preds = torch.argmax(outputs.detach(), dim=1).cpu().numpy().tolist()
+        all_preds.extend(preds)
+        all_targets.extend(targets.numpy().tolist())
+
+        lr_head = float(optimizer.param_groups[1]["lr"]) if len(optimizer.param_groups) > 1 else float(optimizer.param_groups[0]["lr"])
         safe_wandb_log({
+            "global_step": int(global_step_start + step + 1),
             "train/step_loss": loss_val,
+            "train/step_grad_norm": grad_norm_val if math.isfinite(grad_norm_val) else 0.0,
             "train/lr": float(optimizer.param_groups[0]["lr"]),
+            "train/lr_head": lr_head,
         })
 
+    epoch_train_seconds = time.time() - t_epoch_start
     n_steps = max(1, len(step_losses))
+
+    if stats_out is not None:
+        if all_targets:
+            train_top1 = float(accuracy_score(all_targets, all_preds))
+            present_labels = sorted(set(all_targets))
+            train_macro_f1 = float(
+                f1_score(
+                    all_targets,
+                    all_preds,
+                    labels=present_labels,
+                    average="macro",
+                    zero_division=0,
+                )
+            )
+        else:
+            train_top1 = 0.0
+            train_macro_f1 = 0.0
+
+        finite_norms = [g for g in raw_grad_norms if math.isfinite(g)]
+        grad_norm_mean = float(np.mean(finite_norms)) if finite_norms else 0.0
+        grad_norm_max = float(np.max(finite_norms)) if finite_norms else 0.0
+        clipped_cnt = sum(
+            1 for g in raw_grad_norms
+            if (not math.isfinite(g)) or (GRAD_CLIP > 0.0 and g > GRAD_CLIP)
+        )
+        grad_clip_frac = float(clipped_cnt / len(raw_grad_norms)) if raw_grad_norms else 0.0
+        amp_scale = float(scaler.get_scale()) if use_amp else 1.0
+        train_imgs_per_sec = float(n_samples / max(epoch_train_seconds, 1e-6))
+
+        stats_out.clear()
+        stats_out.update({
+            "train_top1": train_top1,
+            "train_macro_f1": train_macro_f1,
+            "grad_norm_mean": grad_norm_mean,
+            "grad_norm_max": grad_norm_max,
+            "grad_clip_frac": grad_clip_frac,
+            "amp_scale": amp_scale,
+            "epoch_train_seconds": float(epoch_train_seconds),
+            "n_samples": float(n_samples),
+            "train_imgs_per_sec": train_imgs_per_sec,
+        })
+
     return total_loss / n_steps, step_losses
 
 
@@ -252,23 +354,48 @@ def evaluate(
     device: torch.device,
     class_names: List[str],
     max_steps: Optional[int] = None,
+    criterion: Optional[nn.Module] = None,
+    stats_out: Optional[Dict[str, float]] = None,
 ) -> Tuple[float, float, Dict[str, float]]:
     model.eval()
     all_preds: List[int] = []
     all_targets: List[int] = []
+    crit_loss_sum = 0.0
+    ce_unweighted_sum = 0.0
+    n_samples = 0
 
     for step, (images, targets) in enumerate(loader):
         if max_steps is not None and step >= max_steps:
             break
 
-        images = images.to(device, non_blocking=True)
-        outputs = model(images)
-        preds = torch.argmax(outputs, dim=1).cpu().numpy().tolist()
+        batch_n = int(targets.shape[0])
+        n_samples += batch_n
 
+        images_dev = images.to(device, non_blocking=True)
+        targets_dev = targets.to(device, non_blocking=True)
+        outputs = model(images_dev)
+        outputs_f = outputs.float()
+
+        if stats_out is not None:
+            ce_unweighted_sum += float(F.cross_entropy(outputs_f, targets_dev, reduction="sum").item())
+            if criterion is not None:
+                crit_loss_sum += float(criterion(outputs_f, targets_dev).item()) * batch_n
+
+        preds = torch.argmax(outputs, dim=1).cpu().numpy().tolist()
         all_preds.extend(preds)
         all_targets.extend(targets.numpy().tolist())
 
     if not all_targets:
+        if stats_out is not None:
+            stats_out.clear()
+            stats_out.update({
+                "val_loss": 0.0,
+                "val_ce_unweighted": 0.0,
+                "val_macro_f1_present": 0.0,
+                "min_present_recall": 0.0,
+                "worst5_mean_recall": 0.0,
+                "n_samples": 0.0,
+            })
         return 0.0, 0.0, {c: 0.0 for c in class_names}
 
     top1 = float(accuracy_score(all_targets, all_preds))
@@ -286,6 +413,33 @@ def evaluate(
     per_class_recall = {
         class_names[i]: float(recalls[i]) for i in range(num_classes)
     }
+
+    if stats_out is not None:
+        val_ce_unweighted = float(ce_unweighted_sum / max(1, n_samples))
+        val_loss = float(crit_loss_sum / max(1, n_samples)) if criterion is not None else val_ce_unweighted
+        present_labels = sorted(set(all_targets))
+        val_macro_f1_present = float(
+            f1_score(
+                all_targets,
+                all_preds,
+                labels=present_labels,
+                average="macro",
+                zero_division=0,
+            )
+        )
+        present_recalls = sorted(float(recalls[i]) for i in present_labels)
+        min_present_recall = float(present_recalls[0]) if present_recalls else 0.0
+        worst5_mean_recall = float(np.mean(present_recalls[: min(5, len(present_recalls))])) if present_recalls else 0.0
+
+        stats_out.clear()
+        stats_out.update({
+            "val_loss": val_loss,
+            "val_ce_unweighted": val_ce_unweighted,
+            "val_macro_f1_present": val_macro_f1_present,
+            "min_present_recall": min_present_recall,
+            "worst5_mean_recall": worst5_mean_recall,
+            "n_samples": float(n_samples),
+        })
 
     return macro_f1, top1, per_class_recall
 
@@ -888,6 +1042,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--wandb_entity", type=str, default="prism-team", help="W&B entity/team")
     parser.add_argument("--wandb_project", type=str, default="SIH", help="W&B project name")
     parser.add_argument("--wandb_run_id", type=str, default=None, help="Explicit W&B run ID override")
+    parser.add_argument("--wandb_name", type=str, default=None, help="Explicit W&B run display name")
+    parser.add_argument("--wandb_group", type=str, default=None, help="W&B run group name")
+    parser.add_argument("--wandb_tags", type=str, default="", help="Comma-separated W&B tags")
+    parser.add_argument("--deadline_epoch_ts", type=float, default=None, help="Unix timestamp deadline; saves checkpoint and exits cleanly if reached")
     args = parser.parse_args(argv)
 
     set_seed(args.seed, deterministic=args.deterministic)
@@ -1110,8 +1268,16 @@ def main(argv: Optional[List[str]] = None) -> None:
     print(f"[train_model_a] Starting training (epochs {start_epoch} to {args.epochs}, {steps_per_epoch} steps/epoch)...")
     metrics_history: List[Dict[str, Any]] = []
     global_step = (start_epoch - 1) * steps_per_epoch
+    epochs_since_best = 0
+    stopped_early_time_budget = False
+    last_completed_epoch = start_epoch - 1
 
     for epoch in range(start_epoch, args.epochs + 1):
+        t_wall_epoch_start = time.time()
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(device)
+
+        train_stats: Dict[str, float] = {}
         epoch_loss, step_losses = train_one_epoch(
             model=model,
             loader=train_loader,
@@ -1125,45 +1291,83 @@ def main(argv: Optional[List[str]] = None) -> None:
             scaler=scaler,
             global_step_start=global_step,
             base_decay=EMA_DECAY,
+            stats_out=train_stats,
         )
         global_step += len(step_losses)
 
         # 1. Evaluate RAW model (the ground truth optimization signal)
-        raw_val_macro_f1, raw_val_top1, raw_per_class_rec = evaluate(
-            model=model,
-            loader=val_loader,
-            device=device,
-            class_names=class_names,
-            max_steps=args.max_steps,
-        )
-
-        # 2. Evaluate EMA model if present
-        ema_val_macro_f1, ema_val_top1, ema_per_class_rec = None, None, None
-        if ema is not None:
-            ema_val_macro_f1, ema_val_top1, ema_per_class_rec = evaluate(
-                model=ema.module,
+        raw_eval_stats: Dict[str, float] = {}
+        eval_sig_params = inspect.signature(evaluate).parameters
+        if "criterion" in eval_sig_params and "stats_out" in eval_sig_params:
+            raw_val_macro_f1, raw_val_top1, raw_per_class_rec = evaluate(
+                model=model,
+                loader=val_loader,
+                device=device,
+                class_names=class_names,
+                max_steps=args.max_steps,
+                criterion=criterion,
+                stats_out=raw_eval_stats,
+            )
+        else:
+            raw_val_macro_f1, raw_val_top1, raw_per_class_rec = evaluate(
+                model=model,
                 loader=val_loader,
                 device=device,
                 class_names=class_names,
                 max_steps=args.max_steps,
             )
 
+        # 2. Evaluate EMA model if present
+        ema_val_macro_f1, ema_val_top1, ema_per_class_rec = None, None, None
+        ema_eval_stats: Dict[str, float] = {}
+        if ema is not None:
+            if "criterion" in eval_sig_params and "stats_out" in eval_sig_params:
+                ema_val_macro_f1, ema_val_top1, ema_per_class_rec = evaluate(
+                    model=ema.module,
+                    loader=val_loader,
+                    device=device,
+                    class_names=class_names,
+                    max_steps=args.max_steps,
+                    criterion=criterion,
+                    stats_out=ema_eval_stats,
+                )
+            else:
+                ema_val_macro_f1, ema_val_top1, ema_per_class_rec = evaluate(
+                    model=ema.module,
+                    loader=val_loader,
+                    device=device,
+                    class_names=class_names,
+                    max_steps=args.max_steps,
+                )
+
+        epoch_seconds = float(time.time() - t_wall_epoch_start)
+        gpu_max_mem_mb = float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+
+        is_new_best = raw_val_macro_f1 > best_macro_f1
+        projected_best = float(raw_val_macro_f1) if is_new_best else float(best_macro_f1)
+        epochs_since_best = 0 if is_new_best else (epochs_since_best + 1)
+        last_completed_epoch = int(epoch)
+
         # Clearly labelled console logging for raw and EMA models
         if ema is not None and ema_val_top1 is not None and ema_val_macro_f1 is not None:
             print(
                 f"Epoch {epoch:02d}/{args.epochs:02d} | "
                 f"Train Loss: {epoch_loss:.4f} | "
+                f"Train Top-1: {train_stats.get('train_top1', 0.0) * 100:.2f}% | "
                 f"Raw Val Top-1: {raw_val_top1 * 100:.2f}% | "
                 f"Raw Val Macro-F1: {raw_val_macro_f1:.4f} | "
                 f"EMA Val Top-1: {ema_val_top1 * 100:.2f}% | "
-                f"EMA Val Macro-F1: {ema_val_macro_f1:.4f}"
+                f"EMA Val Macro-F1: {ema_val_macro_f1:.4f} | "
+                f"{epoch_seconds:.1f}s"
             )
         else:
             print(
                 f"Epoch {epoch:02d}/{args.epochs:02d} | "
                 f"Train Loss: {epoch_loss:.4f} | "
+                f"Train Top-1: {train_stats.get('train_top1', 0.0) * 100:.2f}% | "
                 f"Raw Val Top-1: {raw_val_top1 * 100:.2f}% | "
-                f"Raw Val Macro-F1: {raw_val_macro_f1:.4f}"
+                f"Raw Val Macro-F1: {raw_val_macro_f1:.4f} | "
+                f"{epoch_seconds:.1f}s"
             )
 
         if step_losses:
@@ -1176,39 +1380,89 @@ def main(argv: Optional[List[str]] = None) -> None:
             worst_5_ema_str = format_lowest_recall_classes(ema_per_class_rec, n=5)
             print(f"  Lowest Recall (EMA): {worst_5_ema_str}")
 
+        train_top1_val = float(train_stats.get("train_top1", 0.0))
+        train_mf1_val = float(train_stats.get("train_macro_f1", 0.0))
+        raw_val_loss_v = float(raw_eval_stats.get("val_loss", 0.0))
+        ema_val_loss_v = float(ema_eval_stats.get("val_loss", 0.0)) if ema is not None else None
+        grad_norm_mean_v = float(train_stats.get("grad_norm_mean", 0.0))
+        grad_norm_max_v = float(train_stats.get("grad_norm_max", 0.0))
+        grad_clip_frac_v = float(train_stats.get("grad_clip_frac", 0.0))
+        amp_scale_v = float(train_stats.get("amp_scale", 1.0))
+        train_ips_v = float(train_stats.get("train_imgs_per_sec", 0.0))
+
         epoch_record = {
             'epoch': epoch,
             'train_loss': float(epoch_loss),
+            'train_top1': train_top1_val,
+            'train_macro_f1': train_mf1_val,
+            'raw_val_loss': raw_val_loss_v,
+            'raw_val_ce_unweighted': float(raw_eval_stats.get('val_ce_unweighted', 0.0)),
             'raw_val_top1': float(raw_val_top1),
             'raw_val_macro_f1': float(raw_val_macro_f1),
+            'raw_val_macro_f1_present': float(raw_eval_stats.get('val_macro_f1_present', raw_val_macro_f1)),
             'raw_per_class_recall': raw_per_class_rec,
+            'grad_norm_mean': grad_norm_mean_v,
+            'grad_norm_max': grad_norm_max_v,
+            'grad_clip_frac': grad_clip_frac_v,
+            'epochs_since_best': int(epochs_since_best),
+            'epoch_seconds': epoch_seconds,
             # Legacy metrics mirror the raw model metrics
             'val_top1': float(raw_val_top1),
             'val_macro_f1': float(raw_val_macro_f1),
             'per_class_recall': raw_per_class_rec,
         }
         if ema is not None and ema_val_top1 is not None and ema_val_macro_f1 is not None:
+            epoch_record['ema_val_loss'] = ema_val_loss_v
+            epoch_record['ema_val_ce_unweighted'] = float(ema_eval_stats.get('val_ce_unweighted', 0.0))
             epoch_record['ema_val_top1'] = float(ema_val_top1)
             epoch_record['ema_val_macro_f1'] = float(ema_val_macro_f1)
+            epoch_record['ema_val_macro_f1_present'] = float(ema_eval_stats.get('val_macro_f1_present', ema_val_macro_f1))
             epoch_record['ema_per_class_recall'] = ema_per_class_rec
         metrics_history.append(epoch_record)
 
-        # 6.1 Log per epoch: train loss, raw/ema val top-1, raw/ema val macro-F1, LR, and per-class recall
-        lr_head = optimizer.param_groups[1]["lr"] if len(optimizer.param_groups) > 1 else optimizer.param_groups[0]["lr"]
-        wandb_epoch_payload = {
-            "epoch": epoch,
+        # 6.1 Log full per-epoch telemetry to W&B
+        lr_head = float(optimizer.param_groups[1]["lr"]) if len(optimizer.param_groups) > 1 else float(optimizer.param_groups[0]["lr"])
+        wandb_epoch_payload: Dict[str, Any] = {
+            "epoch": int(epoch),
             "train/loss": float(epoch_loss),
+            "train/top1_accuracy": train_top1_val,
+            "train/macro_f1": train_mf1_val,
+            "train/grad_norm_mean": grad_norm_mean_v,
+            "train/grad_norm_max": grad_norm_max_v,
+            "train/grad_clip_frac": grad_clip_frac_v,
+            "train/amp_scale": amp_scale_v,
+            "val/raw_loss": raw_val_loss_v,
+            "val/raw_ce_unweighted": float(raw_eval_stats.get("val_ce_unweighted", 0.0)),
             "val/raw_top1_accuracy": float(raw_val_top1),
             "val/raw_macro_f1": float(raw_val_macro_f1),
+            "val/raw_macro_f1_present": float(raw_eval_stats.get("val_macro_f1_present", raw_val_macro_f1)),
+            "val/raw_worst5_mean_recall": float(raw_eval_stats.get("worst5_mean_recall", 0.0)),
+            "val/raw_min_present_recall": float(raw_eval_stats.get("min_present_recall", 0.0)),
+            "val/best_raw_macro_f1": projected_best,
+            "val/epochs_since_best": int(epochs_since_best),
             "val/top1_accuracy": float(raw_val_top1),
             "val/macro_f1": float(raw_val_macro_f1),
+            "gap/loss_val_minus_train": float(raw_val_loss_v - float(epoch_loss)),
+            "gap/top1_train_minus_val": float(train_top1_val - float(raw_val_top1)),
+            "gap/macro_f1_train_minus_val": float(train_mf1_val - float(raw_val_macro_f1)),
             "lr/backbone": float(optimizer.param_groups[0]["lr"]),
-            "lr/head": float(lr_head),
+            "lr/head": lr_head,
+            "sys/epoch_seconds": epoch_seconds,
+            "sys/train_imgs_per_sec": train_ips_v,
+            "sys/gpu_max_mem_mb": gpu_max_mem_mb,
             "per_class_recall": raw_per_class_rec,
         }
         if ema is not None and ema_val_top1 is not None and ema_val_macro_f1 is not None:
-            wandb_epoch_payload["val/ema_top1_accuracy"] = float(ema_val_top1)
-            wandb_epoch_payload["val/ema_macro_f1"] = float(ema_val_macro_f1)
+            wandb_epoch_payload.update({
+                "val/ema_loss": float(ema_val_loss_v or 0.0),
+                "val/ema_ce_unweighted": float(ema_eval_stats.get("val_ce_unweighted", 0.0)),
+                "val/ema_top1_accuracy": float(ema_val_top1),
+                "val/ema_macro_f1": float(ema_val_macro_f1),
+                "val/ema_macro_f1_present": float(ema_eval_stats.get("val_macro_f1_present", ema_val_macro_f1)),
+                "val/ema_worst5_mean_recall": float(ema_eval_stats.get("worst5_mean_recall", 0.0)),
+                "val/ema_min_present_recall": float(ema_eval_stats.get("min_present_recall", 0.0)),
+                "val/ema_minus_raw_macro_f1": float(float(ema_val_macro_f1) - float(raw_val_macro_f1)),
+            })
 
         for cls_name, rec in raw_per_class_rec.items():
             wandb_epoch_payload[f"recall/{cls_name}"] = float(rec)
@@ -1264,6 +1518,10 @@ def main(argv: Optional[List[str]] = None) -> None:
                 'num_classes': num_classes,
             }
 
+        # Check wall-clock time-budget deadline AFTER saving last.pt and best.pt
+        if args.deadline_epoch_ts is not None and time.time() >= args.deadline_epoch_ts and epoch < args.epochs:
+            stopped_early_time_budget = True
+
         # 4.4 Full per-class table goes to JSON every epoch, not just on improvement
         metrics_payload = {
             'stage': args.stage,
@@ -1278,11 +1536,26 @@ def main(argv: Optional[List[str]] = None) -> None:
             'ema_val_top1': float(ema_val_top1) if ema_val_top1 is not None else None,
             'per_class_recall': raw_per_class_rec,
             'num_classes': num_classes,
+            'stopped_early_time_budget': stopped_early_time_budget,
+            'last_completed_epoch': last_completed_epoch,
             'best_metrics': best_metrics,
             'history': metrics_history,
         }
         with open(metrics_path, 'w') as f:
             json.dump(metrics_payload, f, indent=2)
+
+        if stopped_early_time_budget:
+            print(
+                f"[train_model_a] TIME_BUDGET_REACHED at epoch {epoch}/{args.epochs}; "
+                f"saved {last_path} for clean resume.",
+                flush=True,
+            )
+            safe_wandb_summary({
+                "stopped_early_time_budget": True,
+                "last_completed_epoch": int(epoch),
+            })
+            safe_wandb_finish()
+            return
 
     print(f"[train_model_a] Finished. Best Val Macro-F1: {best_macro_f1:.4f}")
     print(f"[train_model_a] Checkpoint saved: {out_path} (exists: {out_path.exists()})")

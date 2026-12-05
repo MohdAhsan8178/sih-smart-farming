@@ -3,9 +3,32 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+
+
+def _configure_wandb_auth() -> None:
+    if os.environ.get("WANDB_API_KEY"):
+        print("[kaggle_runner] WANDB_API_KEY already set in environment (live logging enabled).", flush=True)
+        return
+    try:
+        from kaggle_secrets import UserSecretsClient
+        key = UserSecretsClient().get_secret("WANDB_API_KEY")
+        if key and str(key).strip():
+            os.environ["WANDB_API_KEY"] = str(key).strip()
+            print("[kaggle_runner] W&B API key loaded from Kaggle Secrets (live logging enabled).", flush=True)
+            return
+    except Exception:
+        pass
+    os.environ["WANDB_MODE"] = "offline"
+    print(
+        "[kaggle_runner] WANDB_API_KEY Kaggle Secret not attached; falling back to WANDB_MODE=offline "
+        "(training will continue and save local W&B logs).",
+        flush=True,
+    )
 
 
 def _find_single(pattern: str, desc: str) -> Path:
@@ -16,6 +39,8 @@ def _find_single(pattern: str, desc: str) -> Path:
 
 
 def main() -> None:
+    _configure_wandb_auth()
+
     code_root = _find_single("scripts/run_track3_loso_experiment.py", "run_track3_loso_experiment.py").parent.parent.resolve()
     v3_root = _find_single("splits_v3/train.csv", "splits_v3/train.csv").parent.parent.resolve()
     v4_tar = _find_single("v4_additions.tar", "v4_additions.tar").resolve()
@@ -39,6 +64,10 @@ def main() -> None:
         "--v4_folds_dir", str(v4_folds_dir),
         "--output_dir", str(out_dir),
         "--extract_dir", "/tmp/track3_v4_root",
+        "--wandb_entity", "prism-team",
+        "--wandb_project", "SIH",
+        "--wandb_prefix", "V4_Track3",
+        "--max_runtime_hours", "10.5",
         "--pretrained",
     ]
 
@@ -61,9 +90,15 @@ def main() -> None:
         if rc != 0:
             raise RuntimeError(f"E0 V4 baseline runner failed with exit code {rc}")
 
+    state_path = out_dir / "e0_v4_baseline_run_state.json"
     summary_path = out_dir / "e0_v4_baseline_loso_summary.json"
-    print("\n=== FINAL e0_v4_baseline_loso_summary.json ===", flush=True)
-    print(summary_path.read_text(encoding="utf-8"), flush=True)
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    if state.get("status") == "COMPLETE" and summary_path.exists():
+        print("\n=== FINAL e0_v4_baseline_loso_summary.json ===", flush=True)
+        print(summary_path.read_text(encoding="utf-8"), flush=True)
+    else:
+        print("\n=== FINAL e0_v4_baseline_run_state.json ===", flush=True)
+        print(state_path.read_text(encoding="utf-8") if state_path.exists() else "{}", flush=True)
 
 
 if __name__ == "__main__":

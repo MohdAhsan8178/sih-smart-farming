@@ -153,11 +153,10 @@ def test_e1_color_illum_transform_and_baseline_unchanged() -> None:
     assert torch.isfinite(out).all()
 
 
-def test_end_to_end_synthetic_loso_dry_run(tmp_path: Path) -> None:
+def _build_synthetic_2fold_v4_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     v3_root = tmp_path / "v3_data"
     v4_stage = tmp_path / "v4_stage"
     folds_dir = tmp_path / "v4_folds"
-    out_dir = tmp_path / "run_out"
     v4_tar = tmp_path / "v4_additions.tar"
 
     # Build tiny synthetic V3 and v4_additions datasets with >= 2 sources & >= 2 clusters per source
@@ -241,6 +240,13 @@ def test_end_to_end_synthetic_loso_dry_run(tmp_path: Path) -> None:
         for p in sorted((v4_stage / "v4_additions").rglob("*.jpg")):
             tf.add(p, arcname=str(p.relative_to(v4_stage)))
 
+    return v3_root, v4_tar, folds_dir
+
+
+def test_end_to_end_synthetic_loso_dry_run(tmp_path: Path) -> None:
+    v3_root, v4_tar, folds_dir = _build_synthetic_2fold_v4_fixture(tmp_path)
+    out_dir = tmp_path / "run_out"
+
     cmd = [
         sys.executable,
         str(ROOT / "scripts" / "run_track3_loso_experiment.py"),
@@ -255,6 +261,7 @@ def test_end_to_end_synthetic_loso_dry_run(tmp_path: Path) -> None:
         "--v4_tar", str(v4_tar),
         "--v4_folds_dir", str(folds_dir),
         "--output_dir", str(out_dir),
+        "--no_wandb",
         "--no_pretrained",
         "--device", "cpu",
     ]
@@ -325,3 +332,215 @@ def test_kaggle_track3_kernels_metadata_and_ast_valid() -> None:
         ast.parse(src)
         assert exp_id in src
         assert preset in src
+        assert "--max_runtime_hours" in src
+        assert "10.5" in src
+        assert "V4_Track3" in src
+        assert "UserSecretsClient" in src
+
+
+def test_train_one_epoch_and_evaluate_preserve_tuples_and_populate_stats() -> None:
+    import train.train_model_a as tma
+
+    torch.manual_seed(0)
+    model = nn.Sequential(nn.Flatten(), nn.Linear(3 * 8 * 8, len(CLASS_NAMES)))
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+    criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
+
+    x = torch.randn(6, 3, 8, 8)
+    y = torch.tensor([0, 1, 2, 0, 1, 2], dtype=torch.long)
+    loader = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x, y), batch_size=3, shuffle=False)
+
+    tr_stats: dict[str, float] = {}
+    ret_tr = tma.train_one_epoch(
+        model=model,
+        loader=loader,
+        criterion=criterion,
+        optimizer=optimizer,
+        scheduler=None,
+        ema=None,
+        device=torch.device("cpu"),
+        use_amp=False,
+        stats_out=tr_stats,
+    )
+    assert isinstance(ret_tr, tuple) and len(ret_tr) == 2
+    avg_loss, step_losses = ret_tr
+    assert isinstance(avg_loss, float) and isinstance(step_losses, list) and len(step_losses) == 2
+    for key in ("train_top1", "train_macro_f1", "grad_norm_mean", "grad_norm_max", "grad_clip_frac", "amp_scale", "epoch_train_seconds", "train_imgs_per_sec"):
+        assert key in tr_stats and np.isfinite(tr_stats[key]), f"Missing/non-finite {key}"
+
+    ev_stats: dict[str, float] = {}
+    ret_ev = tma.evaluate(
+        model=model,
+        loader=loader,
+        device=torch.device("cpu"),
+        class_names=CLASS_NAMES,
+        criterion=criterion,
+        stats_out=ev_stats,
+    )
+    assert isinstance(ret_ev, tuple) and len(ret_ev) == 3
+    macro_f1, top1, per_cls = ret_ev
+    assert isinstance(macro_f1, float) and isinstance(top1, float) and isinstance(per_cls, dict)
+    for key in ("val_loss", "val_ce_unweighted", "val_macro_f1_present", "min_present_recall", "worst5_mean_recall"):
+        assert key in ev_stats and np.isfinite(ev_stats[key]), f"Missing/non-finite {key}"
+
+
+def test_wandb_naming_grouping_define_metric_and_full_telemetry_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import train.train_model_a as tma
+
+    assert tma.wandb is not None
+    captured_init: list[dict] = []
+    defined_metrics: list[tuple[str, object]] = []
+    logged_payloads: list[dict] = []
+
+    class DummyRun:
+        id = "mock-track3-run-001"
+        summary: dict = {}
+
+    dummy_run = DummyRun()
+
+    def mock_init(**kwargs):
+        captured_init.append(kwargs)
+        monkeypatch.setattr(tma.wandb, "run", dummy_run)
+        return dummy_run
+
+    def mock_define_metric(name, step_metric=None, **kwargs):
+        defined_metrics.append((name, step_metric))
+
+    def mock_log(data, *args, **kwargs):
+        logged_payloads.append(dict(data))
+
+    monkeypatch.setattr(tma.wandb, "init", mock_init)
+    monkeypatch.setattr(tma.wandb, "define_metric", mock_define_metric)
+    monkeypatch.setattr(tma.wandb, "log", mock_log)
+    monkeypatch.setattr(tma.wandb, "finish", lambda: None)
+
+    out_ckpt = tmp_path / "best.pt"
+    out_metrics = tmp_path / "train_metrics.json"
+    tma.main([
+        "--stage", "1",
+        "--epochs", "1",
+        "--max_steps", "2",
+        "--batch_size", "4",
+        "--device", "cpu",
+        "--out", str(out_ckpt),
+        "--metrics_out", str(out_metrics),
+        "--no_eval_splits",
+        "--no_pretrained",
+        "--wandb_entity", "prism-team",
+        "--wandb_project", "SIH",
+        "--wandb_name", "V4_Track3_e0_fold0_s42",
+        "--wandb_group", "V4_Track3_e0_s42",
+        "--wandb_tags", "v4,track3,fold0",
+    ])
+
+    assert len(captured_init) == 1
+    assert captured_init[0]["name"] == "V4_Track3_e0_fold0_s42"
+    assert captured_init[0]["group"] == "V4_Track3_e0_s42"
+    assert captured_init[0]["tags"] == ["v4", "track3", "fold0"]
+
+    assert ("global_step", None) in defined_metrics
+    assert ("epoch", None) in defined_metrics
+    assert ("train/step_*", "global_step") in defined_metrics
+    for pref in ("train/*", "val/*", "gap/*", "lr/*", "sys/*", "recall/*"):
+        assert (pref, "epoch") in defined_metrics
+
+    step_logs = [p for p in logged_payloads if "train/step_loss" in p]
+    epoch_logs = [p for p in logged_payloads if "val/raw_macro_f1" in p]
+    assert len(step_logs) == 2
+    assert len(epoch_logs) == 1
+
+    for k in ("global_step", "train/step_loss", "train/step_grad_norm", "train/lr", "train/lr_head"):
+        assert k in step_logs[0]
+
+    required_epoch_keys = (
+        "epoch", "train/loss", "train/top1_accuracy", "train/macro_f1",
+        "train/grad_norm_mean", "train/grad_norm_max", "train/grad_clip_frac", "train/amp_scale",
+        "val/raw_loss", "val/raw_ce_unweighted", "val/raw_top1_accuracy", "val/raw_macro_f1",
+        "val/raw_macro_f1_present", "val/raw_worst5_mean_recall", "val/raw_min_present_recall",
+        "val/best_raw_macro_f1", "val/epochs_since_best",
+        "val/ema_loss", "val/ema_ce_unweighted", "val/ema_top1_accuracy", "val/ema_macro_f1",
+        "val/ema_macro_f1_present", "val/ema_worst5_mean_recall", "val/ema_min_present_recall",
+        "val/ema_minus_raw_macro_f1",
+        "gap/loss_val_minus_train", "gap/top1_train_minus_val", "gap/macro_f1_train_minus_val",
+        "lr/backbone", "lr/head",
+        "sys/epoch_seconds", "sys/train_imgs_per_sec", "sys/gpu_max_mem_mb",
+    )
+    for k in required_epoch_keys:
+        assert k in epoch_logs[0], f"Missing required W&B epoch telemetry key: {k}"
+
+
+def test_time_budget_guard_pause_and_clean_resume(tmp_path: Path) -> None:
+    v3_root, v4_tar, folds_dir = _build_synthetic_2fold_v4_fixture(tmp_path)
+    out1 = tmp_path / "session1"
+    out2 = tmp_path / "session2"
+
+    # Session 1: tiny time budget forces PAUSED_TIME_BUDGET cleanly after Fold 0 Epoch 1 (< epochs=2)
+    cmd1 = [
+        sys.executable,
+        str(ROOT / "scripts" / "run_track3_loso_experiment.py"),
+        "--exp_id", "resume_test",
+        "--transform_preset", "baseline",
+        "--seed", "42",
+        "--epochs", "2",
+        "--max_steps", "2",
+        "--batch_size", "4",
+        "--num_workers", "0",
+        "--v3_root", str(v3_root),
+        "--v4_tar", str(v4_tar),
+        "--v4_folds_dir", str(folds_dir),
+        "--output_dir", str(out1),
+        "--max_runtime_hours", "1e-6",
+        "--no_wandb",
+        "--no_pretrained",
+        "--device", "cpu",
+    ]
+    r1 = subprocess.run(cmd1, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert r1.returncode == 0, f"Session 1 failed:\n{r1.stdout}"
+    assert list(out1.glob("_tmp_v4_root_*")) == []
+    assert (out1 / "fold_0" / "last.pt").exists()
+
+    state1 = json.loads((out1 / "resume_test_run_state.json").read_text())
+    assert state1["status"] == "PAUSED_TIME_BUDGET"
+    assert state1["paused_fold"] == 0
+    assert state1["last_completed_epoch"] == 1
+    tm1 = json.loads((out1 / "fold_0" / "train_metrics.json").read_text())
+    assert tm1["stopped_early_time_budget"] is True
+
+    # Session 2: resume from out1 with unlimited budget -> completes Fold 0 Ep 2 + Fold 1 Ep 1..2
+    cmd2 = [
+        sys.executable,
+        str(ROOT / "scripts" / "run_track3_loso_experiment.py"),
+        "--exp_id", "resume_test",
+        "--transform_preset", "baseline",
+        "--seed", "42",
+        "--epochs", "2",
+        "--max_steps", "2",
+        "--batch_size", "4",
+        "--num_workers", "0",
+        "--v3_root", str(v3_root),
+        "--v4_tar", str(v4_tar),
+        "--v4_folds_dir", str(folds_dir),
+        "--output_dir", str(out2),
+        "--resume_from_dir", str(out1),
+        "--max_runtime_hours", "0",
+        "--no_wandb",
+        "--no_pretrained",
+        "--device", "cpu",
+    ]
+    r2 = subprocess.run(cmd2, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert r2.returncode == 0, f"Session 2 resume failed:\n{r2.stdout}"
+    assert list(out2.glob("_tmp_v4_root_*")) == []
+
+    state2 = json.loads((out2 / "resume_test_run_state.json").read_text())
+    assert state2["status"] == "COMPLETE"
+    assert state2["completed_folds"] == [0, 1]
+
+    ck0 = torch.load(out2 / "fold_0" / "last.pt", map_location="cpu")
+    ck1 = torch.load(out2 / "fold_1" / "last.pt", map_location="cpu")
+    assert ck0["epoch"] == 2
+    assert ck1["epoch"] == 2
+    assert (out2 / "resume_test_loso_summary.json").exists()
+    assert (out2 / "resume_test_per_class_recall.csv").exists()
+
