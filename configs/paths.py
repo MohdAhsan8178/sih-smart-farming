@@ -1,3 +1,4 @@
+import errno
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,4 +28,8 @@ RICE_HASAN = RAW / 'rice_hasan'
 for p in (RAW, INTERIM, PROCESSED, SPLITS, CKPT, ONNX_DIR, ENGINE_DIR, REPORTS,
           PADDY, SUGAR_THITE, SUGAR_DAPHAL, PLANTDOC, PLANTWILD, NOTCROP, OPENSET,
           WHEAT_SMALL, WHEAT_MENDELEY, RICE_RIFAT, RICE_SETHY, RICE_HASAN):
-    p.mkdir(parents=True, exist_ok=True)
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+            raise

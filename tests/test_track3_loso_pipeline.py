@@ -544,3 +544,36 @@ def test_time_budget_guard_pause_and_clean_resume(tmp_path: Path) -> None:
     assert (out2 / "resume_test_loso_summary.json").exists()
     assert (out2 / "resume_test_per_class_recall.csv").exists()
 
+
+def test_configs_paths_importable_on_readonly_mount(tmp_path: Path) -> None:
+    import os
+    import shutil
+
+    ro_root = tmp_path / "ro_mount"
+    cfg_dir = ro_root / "configs"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy2(ROOT / "configs" / "paths.py", cfg_dir / "paths.py")
+
+    os.chmod(cfg_dir, 0o555)
+    os.chmod(ro_root, 0o555)
+    try:
+        code = (
+            "import sys; sys.path.insert(0, r'" + str(ro_root) + "'); "
+            "import configs.paths as p; "
+            "assert p.ROOT.resolve() == __import__('pathlib').Path(r'" + str(ro_root.resolve()) + "'); "
+            "print('OK:', p.ROOT)"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        assert proc.returncode == 0, f"Read-only import failed:\n{proc.stdout}"
+        assert "OK:" in proc.stdout
+    finally:
+        os.chmod(ro_root, 0o755)
+        os.chmod(cfg_dir, 0o755)
+
+
