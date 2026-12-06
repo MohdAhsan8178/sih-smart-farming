@@ -15,7 +15,6 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence
 
-import albumentations as A
 import cv2
 import numpy as np
 import pandas as pd
@@ -43,13 +42,9 @@ PRIORITY_CLASSES: Sequence[str] = (
 )
 
 
-def _eval_geo_crop_224(rgb: np.ndarray, size: int = IMAGE_SIZE) -> np.ndarray:
-    resize_dim = int(size * 256 / 224)
-    tf = A.Compose([
-        A.SmallestMaxSize(max_size=resize_dim),
-        A.CenterCrop(height=size, width=size),
-    ])
-    return tf(image=rgb)["image"]
+def _full_frame_resize_224(rgb: np.ndarray, size: int = IMAGE_SIZE) -> np.ndarray:
+    """Match build_e2_mask_cache full-frame resize (no center crop)."""
+    return cv2.resize(rgb, (size, size), interpolation=cv2.INTER_AREA)
 
 
 def _resolve_local_path(raw_path: str) -> Path:
@@ -203,7 +198,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         bgr = cv2.imread(str(abs_p))
         if bgr is None:
             raise RuntimeError(f"Unreadable image: {abs_p}")
-        rgb_224 = _eval_geo_crop_224(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+        rgb_224 = _full_frame_resize_224(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
         mask_u8, meta = segment_leaf_mask(rgb_224)
         comp_rgb, bg_mode = composite_leaf_on_background(
@@ -251,6 +246,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     all_fg_fracs: List[float] = []
     all_usable: List[bool] = []
     total_methods: Dict[str, int] = {"studio_lab": 0, "field_grabcut": 0, "field_fallback": 0}
+    skip_reasons: Dict[str, int] = {
+        "fg_too_small": 0,
+        "fg_too_large": 0,
+        "full_frame_perim": 0,
+        "interior_lesion_channel": 0,
+    }
     total_ms = 0.0
     total_imgs = 0
 
@@ -267,7 +268,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
         for _, r in sample_df.iterrows():
             bgr = cv2.imread(str(_resolve_local_path(str(r["path"]))))
-            rgb_224 = _eval_geo_crop_224(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+            rgb_224 = _full_frame_resize_224(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
             t0 = time.perf_counter()
             _, m = segment_leaf_mask(rgb_224)
             src_ms += (time.perf_counter() - t0) * 1000.0
@@ -279,6 +280,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             all_fg_fracs.append(float(m["fg_fraction"]))
             if m["usable_for_composite"]:
                 usable_cnt += 1
+            else:
+                sr = str(m["skip_reason"])
+                skip_reasons[sr] = skip_reasons.get(sr, 0) + 1
             all_usable.append(bool(m["usable_for_composite"]))
 
         total_ms += src_ms
@@ -300,6 +304,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         "timing_label": "MAC_CPU_ONLY_NOT_JETSON_NANO_AND_NOT_KAGGLE_T4",
         "overall": {
             "methods": total_methods,
+            "skip_reasons": skip_reasons,
             "usable_count": int(sum(all_usable)),
             "usable_rate": round(float(np.mean(all_usable)), 4),
             "mean_fg_fraction": round(float(np.mean(all_fg_fracs)), 4),

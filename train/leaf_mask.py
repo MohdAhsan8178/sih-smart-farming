@@ -29,6 +29,8 @@ from scipy import ndimage
 
 DEFAULT_MIN_FG_FRAC: float = 0.04
 DEFAULT_MAX_FG_FRAC: float = 0.92
+DEFAULT_MAX_PERIM_FG_FRAC: float = 0.78
+DEFAULT_MAX_BG_SANDWICHED_FRAC: float = 0.65
 
 
 def _largest_and_significant_components(
@@ -65,6 +67,8 @@ def segment_leaf_mask(
     rgb_uint8: np.ndarray,
     min_fg_frac: float = DEFAULT_MIN_FG_FRAC,
     max_fg_frac: float = DEFAULT_MAX_FG_FRAC,
+    max_perim_fg_frac: float = DEFAULT_MAX_PERIM_FG_FRAC,
+    max_bg_sandwiched_frac: float = DEFAULT_MAX_BG_SANDWICHED_FRAC,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Segment leaf + foliar lesion foreground from uniform studio or cluttered field backgrounds.
 
@@ -230,13 +234,33 @@ def segment_leaf_mask(
             fg_final = cv2.dilate(fg_final.astype(np.uint8), halo_kernel) > 0
 
     mask_uint8 = np.where(fg_final, np.uint8(255), np.uint8(0))
-    fg_fraction = float(np.mean(mask_uint8 > 0))
+    fg = mask_uint8 > 0
+    fg_fraction = float(np.mean(fg))
+    perim = np.concatenate([fg[0, :], fg[-1, :], fg[:, 0], fg[:, -1]])
+    perim_fg_frac = float(perim.mean())
+    bg = ~fg
+    if bg.any():
+        left_fg = np.maximum.accumulate(fg, axis=1)
+        right_fg = np.maximum.accumulate(fg[:, ::-1], axis=1)[:, ::-1]
+        top_fg = np.maximum.accumulate(fg, axis=0)
+        bot_fg = np.maximum.accumulate(fg[::-1, :], axis=0)[::-1, :]
+        sandwiched = ((left_fg & right_fg) | (top_fg & bot_fg)) & bg
+        bg_sandwiched_frac = float(sandwiched.sum() / bg.sum())
+    else:
+        bg_sandwiched_frac = 0.0
+
     if fg_fraction < min_fg_frac:
         usable = False
         skip_reason: Optional[str] = "fg_too_small"
     elif fg_fraction > max_fg_frac:
         usable = False
         skip_reason = "fg_too_large"
+    elif perim_fg_frac > max_perim_fg_frac:
+        usable = False
+        skip_reason = "full_frame_perim"
+    elif bg_sandwiched_frac > max_bg_sandwiched_frac:
+        usable = False
+        skip_reason = "interior_lesion_channel"
     else:
         usable = True
         skip_reason = None
@@ -245,6 +269,8 @@ def segment_leaf_mask(
         "method": method,
         "border_uniform_frac": round(border_uniform_frac, 6),
         "fg_fraction": round(fg_fraction, 6),
+        "perim_fg_frac": round(perim_fg_frac, 6),
+        "bg_sandwiched_frac": round(bg_sandwiched_frac, 6),
         "usable_for_composite": bool(usable),
         "skip_reason": skip_reason,
     }

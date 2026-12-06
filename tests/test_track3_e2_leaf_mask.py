@@ -329,3 +329,14 @@ def test_kaggle_e2_kernel_metadata_and_ast_valid() -> None:
     ast.parse(src)
     assert "--e2_bg_rand" in src
     assert '"--transform_preset", "baseline"' in src
+
+
+def test_closeup_split_midrib_lesion_rejected_by_geometric_guard() -> None:
+    """Full-frame leaf split by a vertical necrotic midrib band must be rejected by geometric safety gate."""
+    img = np.full((224, 224, 3), (55, 130, 50), dtype=np.uint8)
+    # Full-height brown/red necrotic midrib band mimicking #25 sugarcane__red_rot
+    img[:, 90:134] = np.array([150, 75, 65], dtype=np.uint8)
+
+    _, meta = segment_leaf_mask(img)
+    assert meta["usable_for_composite"] is False
+    assert meta["skip_reason"] in {"fg_too_large", "full_frame_perim", "interior_lesion_channel"}
