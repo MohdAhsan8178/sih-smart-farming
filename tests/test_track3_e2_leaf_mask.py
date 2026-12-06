@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pandas as pd
 
 from train.leaf_mask import (
     apply_e2_bg_randomisation,
@@ -122,3 +123,209 @@ def test_composite_all_three_bg_modes_preserve_fg_and_change_bg(tmp_path: Path) 
         fg_diff = float(np.mean(np.abs(comp[interior_mask].astype(np.float32) - img[interior_mask].astype(np.float32))))
         assert fg_diff == 0.0
         assert not np.array_equal(comp[exterior_mask], img[exterior_mask])
+
+
+def test_studio_pale_dried_leaf_on_grey_bg_captured_via_texture() -> None:
+    """Low-Delta-E pale dried leaf with crisp vertical veins on smooth grey studio backdrop is segmented."""
+    img = np.full((224, 224, 3), (170, 170, 170), dtype=np.uint8)
+    # Pale beige vertical leaf strip (small Delta-E ~ 5-8 from grey, but crisp vertical veins)
+    img[:, 94:130] = np.array([178, 172, 160], dtype=np.uint8)
+    for x in range(95, 130, 4):
+        img[:, x] = np.array([120, 110, 95], dtype=np.uint8)
+
+    mask, meta = segment_leaf_mask(img)
+    assert meta["method"] == "studio_lab"
+    assert meta["usable_for_composite"] is True
+    assert mask[112, 112] == 255
+    assert mask[112, 10] == 0
+    assert mask[112, 210] == 0
+
+
+def test_field_edge_lesion_preserved_by_halo_and_necrotic_seed() -> None:
+    """Brown/red necrotic lesion touching the right margin of a green leaf in field scene stays foreground."""
+    rng = np.random.default_rng(77)
+    img = np.zeros((224, 224, 3), dtype=np.uint8)
+    img[:112, :, :] = np.array([125, 175, 225], dtype=np.uint8)
+    img[112:, :, :] = np.clip(
+        np.array([105, 80, 58], dtype=np.float32) + rng.normal(0.0, 20.0, size=(112, 224, 3)),
+        0,
+        255,
+    ).astype(np.uint8)
+
+    # Green leaf centered horizontally from x=60..145, y=45..180
+    cv2.rectangle(img, (60, 45), (145, 180), (35, 170, 45), -1)
+    # Brown/red necrotic lesion directly bordering & overlapping the right leaf edge (x=135..155)
+    cv2.ellipse(img, (145, 112), (12, 26), 0, 0, 360, (165, 55, 40), -1)
+
+    mask, meta = segment_leaf_mask(img)
+    assert meta["usable_for_composite"] is True
+    # Lesion core and right margin pixel inside the lesion must remain foreground
+    assert mask[112, 145] == 255
+    assert mask[112, 152] == 255
+    assert mask[0, 0] == 0
+
+
+def test_nonsquare_precomputed_bitmask_cache_pixel_alignment(tmp_path: Path) -> None:
+    """Packed-bitmask cache computed on full-frame resize realigns cleanly to non-square (300, 500) images."""
+    from train.leaf_mask import E2MaskCache, build_e2_mask_cache
+
+    h, w = 300, 500
+    img = np.full((h, w, 3), 245, dtype=np.uint8)
+    # Off-center green leaf rectangle: y in [40:200], x in [280:450]
+    gt = np.zeros((h, w), dtype=bool)
+    gt[40:200, 280:450] = True
+    img[gt] = np.array([35, 175, 45], dtype=np.uint8)
+
+    img_path = tmp_path / "nonsq_leaf.png"
+    cv2.imwrite(str(img_path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+
+    df = pd.DataFrame([
+        {"path": "nonsq_leaf.png", "storage_root": "v3", "label": "rice__normal", "source_dataset": "src_a"}
+    ])
+    cache_p = tmp_path / "cache" / "e2.npz"
+    stats = build_e2_mask_cache(
+        df_unique=df,
+        root_dir=tmp_path,
+        storage_root_map={"v3": tmp_path},
+        cache_path=cache_p,
+        mask_size=224,
+        num_workers=1,
+    )
+    assert stats["n_total"] == 1
+    assert stats["n_usable"] == 1
+
+    cache = E2MaskCache(cache_p)
+    m224 = cache.get_mask("v3", "nonsq_leaf.png")
+    assert m224 is not None and m224.shape == (224, 224)
+    m_full = cv2.resize(m224, (w, h), interpolation=cv2.INTER_NEAREST) > 0
+    inter = float(np.sum(m_full & gt))
+    union = float(np.sum(m_full | gt))
+    iou = inter / max(1.0, union)
+    assert iou >= 0.90
+
+
+def test_e2_fold_train_only_bg_pool_and_val_untouched(tmp_path: Path) -> None:
+    """Verify build_loaders strictly isolates not_crop pool to train_df and E2 LOSO runner cleans cache."""
+    import tarfile
+    from configs.classes import IDX
+    from scripts.run_track3_loso_experiment import run_loso_experiment
+    from train.dataset import build_loaders
+
+    v3_root = tmp_path / "v3"
+    v4_src = tmp_path / "v4_src"
+    folds_dir = tmp_path / "v4_folds"
+    (v3_root / "images").mkdir(parents=True)
+    (v4_src / "v4_images").mkdir(parents=True)
+
+    # Create crop images (with clear white bg) + train/val not_crop images on distinct clusters/sources
+    items = [
+        # Fold 0 train/val sources: src_a + not_crop
+        ("v3", "images/tr_rice1.png", "rice__normal", "src_a", 1, True),
+        ("v3", "images/tr_rice2.png", "rice__blast", "src_a", 2, True),
+        ("v3", "images/tr_nc1.png", "not_crop", "not_crop", 3, False),
+        ("v3", "images/va_rice1.png", "rice__normal", "src_a", 4, True),
+        ("v3", "images/va_nc1.png", "not_crop", "not_crop", 5, False),
+        # Fold 0 unseen test_loso / Fold 1 train+val sources: src_b + src_c
+        ("v4_additions", "v4_images/te_b1.png", "rice__normal", "src_b", 6, True),
+        ("v4_additions", "v4_images/te_b2.png", "rice__normal", "src_b", 7, True),
+        ("v3", "images/te_c1.png", "rice__blast", "src_c", 8, True),
+        ("v3", "images/te_c2.png", "rice__blast", "src_c", 9, True),
+        ("v3", "images/te_nc2.png", "not_crop", "not_crop", 10, False),
+    ]
+    rows = []
+    for sr, rel_p, lbl, src, cid, is_crop in items:
+        img = np.full((256, 256, 3), 245 if is_crop else 90, dtype=np.uint8)
+        if is_crop:
+            color = (35, 175, 45) if lbl == "rice__normal" else (190, 60, 45)
+            cv2.circle(img, (128, 128), 65, color, -1)
+        else:
+            cv2.rectangle(img, (20, 20), (200, 200), (120, 95, 70), -1)
+        out_p = (v3_root if sr == "v3" else v4_src) / rel_p
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(out_p), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+        rows.append({"path": rel_p, "label": lbl, "source_dataset": src, "dedup_cluster_id": cid, "storage_root": sr})
+
+    df_all = pd.DataFrame(rows)
+    v4_tar = tmp_path / "v4_additions.tar"
+    with tarfile.open(v4_tar, "w") as tf:
+        for p in sorted((v4_src / "v4_images").rglob("*.png")):
+            tf.add(p, arcname=str(p.relative_to(v4_src)))
+
+    f0_dir = folds_dir / "fold_0"
+    f0_dir.mkdir(parents=True)
+    df_all[df_all["dedup_cluster_id"].isin([1, 2, 3])].to_csv(f0_dir / "train.csv", index=False)
+    df_all[df_all["dedup_cluster_id"].isin([4, 5])].to_csv(f0_dir / "val.csv", index=False)
+    df_all[df_all["dedup_cluster_id"].isin([6, 7, 8, 9])].to_csv(f0_dir / "test_loso.csv", index=False)
+
+    # 1. Verify build_loaders strictly isolates e2_bg_pool_paths to train not_crop and leaves val_loader untouched
+    train_loader, val_loader = build_loaders(
+        train_csv=f0_dir / "train.csv",
+        val_csv=f0_dir / "val.csv",
+        batch_size=2,
+        num_workers=0,
+        stage=1,
+        enforce_manifest_agreement=False,
+        root_dir=v3_root,
+        storage_root_map={"v3": v3_root, "v4_additions": v4_src},
+        transform_preset="baseline",
+        e2_bg_rand=True,
+        e2_bg_prob=0.5,
+    )
+    assert train_loader.dataset.e2_bg_rand is True
+    assert val_loader.dataset.e2_bg_rand is False
+    pool_resolved = {str(Path(p).resolve()) for p in train_loader.dataset.e2_bg_pool_paths}
+    assert pool_resolved == {str((v3_root / "images/tr_nc1.png").resolve())}
+    assert str((v3_root / "images/va_nc1.png").resolve()) not in pool_resolved
+
+    # 2. Verify end-to-end 1-fold 1-epoch E2 dry-run via run_track3_loso_experiment
+    out_dir = tmp_path / "e2_runner_out"
+    summary = run_loso_experiment(
+        exp_id="e2_bg_rand",
+        transform_preset="baseline",
+        seed=42,
+        epochs=1,
+        batch_size=2,
+        num_workers=0,
+        v3_root=v3_root,
+        v4_tar=v4_tar,
+        v4_folds_dir=folds_dir,
+        output_dir=out_dir,
+        max_steps=2,
+        pretrained=False,
+        device="cpu",
+        use_wandb=False,
+        e2_bg_rand=True,
+        e2_bg_prob=0.5,
+    )
+    assert summary["e2_bg_rand"] is True
+    assert summary["e2_bg_prob"] == 0.5
+    assert (out_dir / "e2_bg_rand_e2_mask_cache_stats.json").exists()
+    assert not (out_dir / "e2_mask_cache").exists()
+
+
+def test_kaggle_e2_kernel_metadata_and_ast_valid() -> None:
+    """Verify staged Kaggle E2 kernel-metadata.json and run_e2_bg_rand.py AST + flags."""
+    import ast
+    import json
+
+    kdir = Path(__file__).resolve().parent.parent / "kaggle" / "track3_e2_bg_rand"
+    meta_path = kdir / "kernel-metadata.json"
+    script_path = kdir / "run_e2_bg_rand.py"
+    assert meta_path.exists()
+    assert script_path.exists()
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["id"] == "mohdahsan8178/aegis-track-3-e2-bg-rand"
+    assert meta["is_private"] is True
+    assert meta["enable_gpu"] is True
+    assert meta["enable_internet"] is True
+    assert meta["dataset_sources"] == [
+        "mohdahsan8178/sih-smart-farming-dataset",
+        "mohdahsan8178/aegis-track3-code",
+    ]
+    assert meta["kernel_sources"] == ["mohdahsan8178/aegis-track-2-build-v4-dataset"]
+
+    src = script_path.read_text(encoding="utf-8")
+    ast.parse(src)
+    assert "--e2_bg_rand" in src
+    assert '"--transform_preset", "baseline"' in src

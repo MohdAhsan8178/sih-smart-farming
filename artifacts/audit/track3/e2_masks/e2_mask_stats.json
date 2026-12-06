@@ -9,11 +9,11 @@
       "field_grabcut": 116,
       "field_fallback": 5
     },
-    "usable_count": 76,
-    "usable_rate": 0.5429,
-    "mean_fg_fraction": 0.7265,
-    "median_fg_fraction": 0.8678,
-    "ms_per_image": 52.982
+    "usable_count": 71,
+    "usable_rate": 0.5071,
+    "mean_fg_fraction": 0.7502,
+    "median_fg_fraction": 0.9109,
+    "ms_per_image": 56.856
   },
   "per_source": {
     "banglariceleaf": {
@@ -23,11 +23,11 @@
         "field_grabcut": 8,
         "field_fallback": 2
       },
-      "usable_count": 5,
-      "usable_rate": 0.5,
-      "mean_fg_fraction": 0.9045,
-      "median_fg_fraction": 0.9562,
-      "ms_per_image": 59.227
+      "usable_count": 4,
+      "usable_rate": 0.4,
+      "mean_fg_fraction": 0.9381,
+      "median_fg_fraction": 0.9679,
+      "ms_per_image": 67.899
     },
     "dhan_shomadhan": {
       "n_images": 10,
@@ -36,11 +36,11 @@
         "field_grabcut": 6,
         "field_fallback": 0
       },
-      "usable_count": 6,
-      "usable_rate": 0.6,
-      "mean_fg_fraction": 0.628,
-      "median_fg_fraction": 0.8875,
-      "ms_per_image": 30.295
+      "usable_count": 5,
+      "usable_rate": 0.5,
+      "mean_fg_fraction": 0.6444,
+      "median_fg_fraction": 0.9102,
+      "ms_per_image": 30.7
     },
     "kushagra_wheat": {
       "n_images": 10,
@@ -51,9 +51,9 @@
       },
       "usable_count": 8,
       "usable_rate": 0.8,
-      "mean_fg_fraction": 0.6035,
-      "median_fg_fraction": 0.5382,
-      "ms_per_image": 33.734
+      "mean_fg_fraction": 0.6298,
+      "median_fg_fraction": 0.6032,
+      "ms_per_image": 36.178
     },
     "paddy_doctor": {
       "n_images": 10,
@@ -64,9 +64,9 @@
       },
       "usable_count": 0,
       "usable_rate": 0.0,
-      "mean_fg_fraction": 0.9847,
-      "median_fg_fraction": 0.9943,
-      "ms_per_image": 31.135
+      "mean_fg_fraction": 0.9887,
+      "median_fg_fraction": 0.9971,
+      "ms_per_image": 32.352
     },
     "plantwild": {
       "n_images": 10,
@@ -77,9 +77,9 @@
       },
       "usable_count": 6,
       "usable_rate": 0.6,
-      "mean_fg_fraction": 0.8152,
-      "median_fg_fraction": 0.8068,
-      "ms_per_image": 61.346
+      "mean_fg_fraction": 0.8478,
+      "median_fg_fraction": 0.8438,
+      "ms_per_image": 60.437
     },
     "rice_hasan": {
       "n_images": 10,
@@ -90,9 +90,9 @@
       },
       "usable_count": 0,
       "usable_rate": 0.0,
-      "mean_fg_fraction": 0.9942,
-      "median_fg_fraction": 0.9968,
-      "ms_per_image": 23.752
+      "mean_fg_fraction": 0.9969,
+      "median_fg_fraction": 0.9994,
+      "ms_per_image": 24.156
     },
     "rice_mendeley": {
       "n_images": 10,
@@ -103,9 +103,9 @@
       },
       "usable_count": 0,
       "usable_rate": 0.0,
-      "mean_fg_fraction": 0.9916,
-      "median_fg_fraction": 0.9982,
-      "ms_per_image": 29.793
+      "mean_fg_fraction": 0.9963,
+      "median_fg_fraction": 0.9999,
+      "ms_per_image": 29.732
     },
     "rice_rifat": {
       "n_images": 10,
@@ -114,11 +114,11 @@
         "field_grabcut": 0,
         "field_fallback": 0
       },
-      "usable_count": 8,
-      "usable_rate": 0.8,
-      "mean_fg_fraction": 0.1371,
-      "median_fg_fraction": 0.1182,
-      "ms_per_image": 2.464
+      "usable_count": 10,
+      "usable_rate": 1.0,
+      "mean_fg_fraction": 0.1494,
+      "median_fg_fraction": 0.1335,
+      "ms_per_image": 2.727
     },
     "rice_sethy": {
       "n_images": 10,
@@ -129,9 +129,9 @@
       },
       "usable_count": 2,
       "usable_rate": 0.2,
-      "mean_fg_fraction": 0.902,
-      "median_fg_fraction": 0.9999,
-      "ms_per_image": 43.493
+      "mean_fg_fraction": 0.9148,
+      "median_fg_fraction": 1.0,
+      "ms_per_image": 44.465
     },
     "sugarcane_daphal": {
       "n_images": 10,
@@ -140,11 +140,11 @@
         "field_grabcut": 10,
         "field_fallback": 0
       },
-      "usable_count": 7,
-      "usable_rate": 0.7,
-      "mean_fg_fraction": 0.8289,
-      "median_fg_fraction": 0.8795,
-      "ms_per_image": 52.359
+      "usable_count": 5,
+      "usable_rate": 0.5,
+      "mean_fg_fraction": 0.8615,
+      "median_fg_fraction": 0.9118,
+      "ms_per_image": 55.442
     },
     "sugarcane_ld_bd": {
       "n_images": 10,
@@ -153,11 +153,11 @@
         "field_grabcut": 10,
         "field_fallback": 0
       },
-      "usable_count": 10,
-      "usable_rate": 1.0,
-      "mean_fg_fraction": 0.776,
-      "median_fg_fraction": 0.7636,
-      "ms_per_image": 60.947
+      "usable_count": 8,
+      "usable_rate": 0.8,
+      "mean_fg_fraction": 0.8327,
+      "median_fg_fraction": 0.8425,
+      "ms_per_image": 69.821
     },
     "sugarcane_thite": {
       "n_images": 10,
@@ -166,11 +166,11 @@
         "field_grabcut": 9,
         "field_fallback": 0
       },
-      "usable_count": 7,
-      "usable_rate": 0.7,
-      "mean_fg_fraction": 0.3349,
-      "median_fg_fraction": 0.1426,
-      "ms_per_image": 69.09
+      "usable_count": 9,
+      "usable_rate": 0.9,
+      "mean_fg_fraction": 0.3674,
+      "median_fg_fraction": 0.1702,
+      "ms_per_image": 72.499
     },
     "wheat_mendeley": {
       "n_images": 10,
@@ -181,9 +181,9 @@
       },
       "usable_count": 8,
       "usable_rate": 0.8,
-      "mean_fg_fraction": 0.4388,
-      "median_fg_fraction": 0.3371,
-      "ms_per_image": 134.62
+      "mean_fg_fraction": 0.4665,
+      "median_fg_fraction": 0.3736,
+      "ms_per_image": 156.407
     },
     "wheat_small": {
       "n_images": 10,
@@ -192,11 +192,11 @@
         "field_grabcut": 10,
         "field_fallback": 0
       },
-      "usable_count": 9,
-      "usable_rate": 0.9,
-      "mean_fg_fraction": 0.8319,
-      "median_fg_fraction": 0.8386,
-      "ms_per_image": 109.498
+      "usable_count": 6,
+      "usable_rate": 0.6,
+      "mean_fg_fraction": 0.868,
+      "median_fg_fraction": 0.8839,
+      "ms_per_image": 113.17
     }
   }
 }

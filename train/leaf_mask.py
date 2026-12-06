@@ -1,23 +1,34 @@
-"""E2a Leaf Masking & Background Randomisation utilities.
+"""E2a Leaf Masking, Packed-Bitmask Cache & Background Randomisation utilities.
 
-Pure OpenCV / NumPy / SciPy / PIL implementation (zero external model downloads).
+Pure OpenCV / NumPy / SciPy implementation (zero external model downloads).
 Supports:
-  - Two-regime foreground leaf + lesion segmentation (`studio_lab` for uniform paper/cloth
-    backdrops preserving interior pale lesions; `field_grabcut` with plant+lesion trimap for
-    cluttered outdoor scenes).
-  - Three synthetic/real background composition modes (`not_crop`, `solid_or_gradient`,
-    `blurred_texture`) with strict `not_crop` label exclusion and fold-isolated `not_crop` pool
-    contract during training.
+  - Two-regime foreground leaf + foliar lesion segmentation:
+      1. `studio_lab`: uniform/studio paper or cloth backdrops combining CIELAB Delta-E
+         with border-baseline Sobel texture so pale dried leaves on grey backdrops are
+         captured while enclosed lesions stay intact via border-connected bg floodfill.
+      2. `field_grabcut`: plant + marginal/necrotic lesion-aware GrabCut trimap with a
+         conservative 7x7 elliptical safety dilation halo (~3 px radius) so leaf-edge
+         lesions (BLB, tungro, red rot) are preserved.
+  - Packed-bitmask cache (`build_e2_mask_cache` / `E2MaskCache`) computed once per
+    unique image on full-frame `mask_size x mask_size` resize (no center crop).
+  - Three background composition modes (`not_crop`, `solid_or_gradient`, `blurred_texture`)
+    with strict `not_crop` exclusion and fold-isolated `not_crop` pool contract.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
+import pandas as pd
 from scipy import ndimage
+
+DEFAULT_MIN_FG_FRAC: float = 0.04
+DEFAULT_MAX_FG_FRAC: float = 0.92
 
 
 def _largest_and_significant_components(
@@ -52,8 +63,8 @@ def _border_connected_background(raw_bg_bool: np.ndarray) -> np.ndarray:
 
 def segment_leaf_mask(
     rgb_uint8: np.ndarray,
-    min_fg_frac: float = 0.08,
-    max_fg_frac: float = 0.92,
+    min_fg_frac: float = DEFAULT_MIN_FG_FRAC,
+    max_fg_frac: float = DEFAULT_MAX_FG_FRAC,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Segment leaf + foliar lesion foreground from uniform studio or cluttered field backgrounds.
 
@@ -86,6 +97,12 @@ def segment_leaf_mask(
     delta_e = np.linalg.norm(lab - border_median[None, None, :], axis=2)
     border_uniform_frac = float(np.mean(delta_e[border_mask] <= 14.0))
 
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    grad_mag = np.hypot(gx, gy)
+    border_grad_p90 = float(np.percentile(grad_mag[border_mask], 90))
+
     rgb_f = img.astype(np.float32)
     exg = 2.0 * rgb_f[:, :, 1] - rgb_f[:, :, 0] - rgb_f[:, :, 2]
     hsv = cv2.cvtColor(img, cv2.COLOR_RGB2HSV)
@@ -100,39 +117,62 @@ def segment_leaf_mask(
         method = "studio_lab"
         de_u8 = np.clip(delta_e, 0.0, 255.0).astype(np.uint8)
         otsu_thr, _ = cv2.threshold(de_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        thr = float(np.clip(max(14.0, float(otsu_thr)), 14.0, 42.0))
+        thr = float(np.clip(max(12.0, float(otsu_thr) * 0.85), 12.0, 34.0))
 
-        # Preserve enclosed pale lesions / specular highlights by keeping only border-connected bg
-        raw_bg = delta_e <= thr
-        ext_bg = _border_connected_background(raw_bg)
+        fg_cue = delta_e > thr
+        if border_grad_p90 <= 25.0:
+            # Capture low-Delta-E pale dried leaves (veins/margins) on smooth backdrops
+            grad_thr = max(12.0, 2.0 * border_grad_p90)
+            fg_cue = fg_cue | (grad_mag > grad_thr)
+
+        # Bridge fibrous veins horizontally/vertically before floodfilling exterior background
+        k_bridge = np.ones((5, 9), dtype=np.uint8)
+        fg_bridged = cv2.morphologyEx(fg_cue.astype(np.uint8), cv2.MORPH_CLOSE, k_bridge) > 0
+        ext_bg = _border_connected_background(~fg_bridged)
         fg_raw = ~ext_bg
 
         k3 = np.ones((3, 3), dtype=np.uint8)
         fg_open = cv2.morphologyEx(fg_raw.astype(np.uint8), cv2.MORPH_OPEN, k3) > 0
-        fg_clean = _largest_and_significant_components(fg_open, min_component_frac=0.005)
-        fg_final = ndimage.binary_fill_holes(fg_clean)
+        fg_filled = ndimage.binary_fill_holes(fg_open)
+        fg_final = _largest_and_significant_components(fg_filled, min_component_frac=0.005)
     else:
-        # Cluttered field regime: plant + lesion-aware GrabCut trimap
+        # Cluttered field regime: plant + marginal lesion-aware GrabCut trimap
         cy0, cy1 = int(round(0.125 * h)), int(round(0.875 * h))
         cx0, cx1 = int(round(0.125 * w)), int(round(0.875 * w))
         central_75 = np.zeros((h, w), dtype=bool)
         central_75[cy0:cy1, cx0:cx1] = True
 
-        gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
-        gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-        gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-        grad_mag = np.hypot(gx, gy)
+        cy85_0, cy85_1 = int(round(0.075 * h)), int(round(0.925 * h))
+        cx85_0, cx85_1 = int(round(0.075 * w)), int(round(0.925 * w))
+        central_85 = np.zeros((h, w), dtype=bool)
+        central_85[cy85_0:cy85_1, cx85_0:cx85_1] = True
+
+        near_green_zone = cv2.dilate(
+            green_cue.astype(np.uint8), np.ones((25, 25), dtype=np.uint8)
+        ) > 0
+        # Compact 1D horizontal close bridges narrow necrotic midribs inside a blade
+        # without bridging wide soil/sky gaps between separate leaves.
+        midrib_cue = central_85 & (
+            cv2.morphologyEx(
+                green_cue.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, 25), dtype=np.uint8)
+            ) > 0
+        )
+
+        necrotic_hue = ((h_ch <= 38) | (h_ch >= 160)) & (s_ch >= 20) & (v_ch >= 25)
+        dark_or_contrast_spot = (delta_e > 16.0) & ((v_ch < 85) | (s_ch >= 35) | (grad_mag > 18.0))
+        edge_lesion_cue = (
+            central_85 & near_green_zone & (necrotic_hue | dark_or_contrast_spot)
+        ) | midrib_cue
 
         yellow_brown_cue = (h_ch >= 8) & (h_ch <= 36) & (s_ch >= 35) & (v_ch >= 35)
-        sharp_cue = grad_mag > 18.0
-        # Dilate sharp lesion cue slightly so interior necrotic spots stay foreground while
-        # smooth/blurry soil or skin backgrounds remain GC_PR_BGD.
-        sharp_region = cv2.dilate(sharp_cue.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
-        lesion_cue = central_75 & (
+        sharp_region = cv2.dilate(
+            (grad_mag > 18.0).astype(np.uint8), np.ones((7, 7), np.uint8)
+        ) > 0
+        isolated_lesion_cue = central_75 & (
             (yellow_brown_cue & sharp_region)
             | ((delta_e > 18.0) & (grad_mag > 25.0))
         )
-        plant_cue = green_cue | lesion_cue
+        plant_cue = green_cue | edge_lesion_cue | isolated_lesion_cue
 
         bw6 = max(2, int(round(0.06 * min(h, w))))
         outer_6 = np.zeros((h, w), dtype=bool)
@@ -155,8 +195,8 @@ def segment_leaf_mask(
         if float(np.mean(inner_core)) >= 0.02:
             trimap[inner_core] = cv2.GC_FGD
 
-        trimap[outer_6 & (~green_cue)] = cv2.GC_PR_BGD
-        trimap[outer_2 & (~green_cue)] = cv2.GC_BGD
+        trimap[outer_6 & (~green_cue) & (~edge_lesion_cue)] = cv2.GC_PR_BGD
+        trimap[outer_2 & (~green_cue) & (~edge_lesion_cue)] = cv2.GC_BGD
 
         has_fg_seed = bool(np.any((trimap == cv2.GC_FGD) | (trimap == cv2.GC_PR_FGD)))
         has_bg_seed = bool(np.any((trimap == cv2.GC_BGD) | (trimap == cv2.GC_PR_BGD)))
@@ -183,6 +223,11 @@ def segment_leaf_mask(
         fg_closed = cv2.morphologyEx(fg_raw.astype(np.uint8), cv2.MORPH_CLOSE, k5) > 0
         fg_filled = ndimage.binary_fill_holes(fg_closed)
         fg_final = _largest_and_significant_components(fg_filled, min_component_frac=0.01)
+
+        # Conservative ~3 px elliptical safety dilation halo so marginal lesions are not clipped
+        if np.any(fg_final):
+            halo_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+            fg_final = cv2.dilate(fg_final.astype(np.uint8), halo_kernel) > 0
 
     mask_uint8 = np.where(fg_final, np.uint8(255), np.uint8(0))
     fg_fraction = float(np.mean(mask_uint8 > 0))
@@ -228,7 +273,6 @@ def generate_synthetic_background(
                     continue
                 bg = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
                 bh, bw = bg.shape[:2]
-                # Random crop covering 50%-100% of shorter dim, then resize to (width, height)
                 scale = float(rng.uniform(0.55, 1.0))
                 ch = max(8, min(bh, int(round(bh * scale))))
                 cw = max(8, min(bw, int(round(bw * scale))))
@@ -246,19 +290,18 @@ def generate_synthetic_background(
 
     if mode == "solid_or_gradient":
         palette = np.array([
-            [242, 240, 235],  # off-white paper
-            [215, 218, 222],  # light neutral grey
-            [52, 54, 58],     # dark studio charcoal
-            [135, 175, 215],  # sky blue
-            [115, 88, 62],    # agricultural soil brown
-            [185, 162, 112],  # dry straw
-            [58, 78, 52],     # muted dark green foliage shadow
+            [242, 240, 235],
+            [215, 218, 222],
+            [52, 54, 58],
+            [135, 175, 215],
+            [115, 88, 62],
+            [185, 162, 112],
+            [58, 78, 52],
         ], dtype=np.float32)
         c1 = palette[int(rng.integers(0, len(palette)))] + rng.uniform(-12.0, 12.0, size=3)
         c1 = np.clip(c1, 0.0, 255.0)
         if float(rng.random()) < 0.45:
-            out = np.broadcast_to(c1[None, None, :], (height, width, 3)).astype(np.uint8).copy()
-            return out
+            return np.broadcast_to(c1[None, None, :], (height, width, 3)).astype(np.uint8).copy()
         c2 = palette[int(rng.integers(0, len(palette)))] + rng.uniform(-12.0, 12.0, size=3)
         c2 = np.clip(c2, 0.0, 255.0)
         theta = float(rng.uniform(0.0, 2.0 * np.pi))
@@ -336,6 +379,8 @@ def apply_e2_bg_randomisation(
     mask_uint8: Optional[np.ndarray] = None,
     rng: Optional[np.random.Generator] = None,
     bg_pool_paths: Optional[Sequence[Path]] = None,
+    min_fg_frac: float = DEFAULT_MIN_FG_FRAC,
+    max_fg_frac: float = DEFAULT_MAX_FG_FRAC,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Apply E2a leaf masking & background randomisation with strict `not_crop` exclusion."""
     if label_name == "not_crop":
@@ -354,13 +399,15 @@ def apply_e2_bg_randomisation(
         }
 
     if mask_uint8 is None:
-        seg_mask, meta = segment_leaf_mask(rgb_uint8)
+        seg_mask, meta = segment_leaf_mask(
+            rgb_uint8, min_fg_frac=min_fg_frac, max_fg_frac=max_fg_frac
+        )
     else:
         seg_mask = np.asarray(mask_uint8, dtype=np.uint8)
         fg_frac = float(np.mean(seg_mask > 0))
-        if fg_frac < 0.08:
+        if fg_frac < min_fg_frac:
             usable, skip_reason = False, "fg_too_small"
-        elif fg_frac > 0.92:
+        elif fg_frac > max_fg_frac:
             usable, skip_reason = False, "fg_too_large"
         else:
             usable, skip_reason = True, None
@@ -390,3 +437,176 @@ def apply_e2_bg_randomisation(
         "bg_mode": bg_mode,
         **meta,
     }
+
+
+def _cache_key(storage_root: Optional[str], rel_path: str) -> str:
+    sr = "" if storage_root is None else str(storage_root)
+    return f"{sr}::{str(rel_path)}"
+
+
+def _resolve_manifest_image_path(
+    rel_path: str,
+    storage_root: Optional[str],
+    root_dir: Path,
+    storage_root_map: Optional[Dict[str, Path]],
+) -> Path:
+    p = Path(rel_path)
+    if p.is_absolute():
+        return p
+    if storage_root_map is not None and storage_root is not None:
+        base_root = storage_root_map[str(storage_root)]
+        cand = base_root / p
+        if not cand.exists() and rel_path.startswith("data/packaged_min/"):
+            stripped = base_root / rel_path[len("data/packaged_min/"):]
+            if stripped.exists():
+                return stripped
+        return cand
+    return root_dir / p
+
+
+def _mask_cache_worker(
+    task: Tuple[int, str, str, int, float, float],
+) -> Tuple[int, np.ndarray, bool, str, str]:
+    idx, abs_path, source_dataset, mask_size, min_fg, max_fg = task
+    bgr = cv2.imread(abs_path)
+    if bgr is None:
+        raise RuntimeError(f"Unreadable image during E2 mask cache build: {abs_path}")
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    # Full-frame resize (no center crop) so mask aligns pixel-for-pixel with any (H, W)
+    rgb_resized = cv2.resize(rgb, (mask_size, mask_size), interpolation=cv2.INTER_AREA)
+    mask_u8, meta = segment_leaf_mask(
+        rgb_resized, min_fg_frac=min_fg, max_fg_frac=max_fg
+    )
+    packed = np.packbits((mask_u8 > 0).astype(np.uint8))
+    return idx, packed, bool(meta["usable_for_composite"]), str(meta["method"]), source_dataset
+
+
+def build_e2_mask_cache(
+    df_unique: pd.DataFrame,
+    root_dir: Path,
+    storage_root_map: Optional[Dict[str, Path]],
+    cache_path: Path,
+    mask_size: int = 224,
+    num_workers: int = 4,
+    min_fg_frac: float = DEFAULT_MIN_FG_FRAC,
+    max_fg_frac: float = DEFAULT_MAX_FG_FRAC,
+) -> Dict[str, Any]:
+    """Precompute full-frame packed-bitmask cache ONCE per unique non-not_crop image."""
+    t0 = time.time()
+    work = df_unique.copy()
+    if "label" in work.columns:
+        work = work[work["label"].astype(str) != "not_crop"].reset_index(drop=True)
+
+    root_dir = Path(root_dir)
+    norm_srm = (
+        {str(k): Path(v) for k, v in storage_root_map.items()}
+        if storage_root_map is not None
+        else None
+    )
+
+    has_sr = "storage_root" in work.columns
+    has_src = "source_dataset" in work.columns
+
+    keys: List[str] = []
+    seen_keys = set()
+    tasks: List[Tuple[int, str, str, int, float, float]] = []
+    for _, row in work.iterrows():
+        rel_p = str(row["path"])
+        sr = str(row["storage_root"]) if has_sr else None
+        key = _cache_key(sr, rel_p)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        abs_p = _resolve_manifest_image_path(rel_p, sr, root_dir, norm_srm)
+        src = str(row["source_dataset"]) if has_src else "unknown"
+        idx = len(keys)
+        keys.append(key)
+        tasks.append((idx, str(abs_p), src, int(mask_size), float(min_fg_frac), float(max_fg_frac)))
+
+    n_total = len(tasks)
+    n_bytes = (int(mask_size) * int(mask_size) + 7) // 8
+    packed_bits = np.zeros((n_total, n_bytes), dtype=np.uint8)
+    usable = np.zeros((n_total,), dtype=bool)
+    per_source_tot: Dict[str, int] = {}
+    per_source_use: Dict[str, int] = {}
+    method_counts: Dict[str, int] = {}
+
+    if num_workers > 1 and n_total > 32:
+        try:
+            with ProcessPoolExecutor(max_workers=int(num_workers)) as pool:
+                for idx, pk, ok, meth, src in pool.map(_mask_cache_worker, tasks, chunksize=32):
+                    packed_bits[idx] = pk
+                    usable[idx] = ok
+                    per_source_tot[src] = per_source_tot.get(src, 0) + 1
+                    per_source_use[src] = per_source_use.get(src, 0) + (1 if ok else 0)
+                    method_counts[meth] = method_counts.get(meth, 0) + 1
+        except Exception:
+            for t in tasks:
+                idx, pk, ok, meth, src = _mask_cache_worker(t)
+                packed_bits[idx] = pk
+                usable[idx] = ok
+                per_source_tot[src] = per_source_tot.get(src, 0) + 1
+                per_source_use[src] = per_source_use.get(src, 0) + (1 if ok else 0)
+                method_counts[meth] = method_counts.get(meth, 0) + 1
+    else:
+        for t in tasks:
+            idx, pk, ok, meth, src = _mask_cache_worker(t)
+            packed_bits[idx] = pk
+            usable[idx] = ok
+            per_source_tot[src] = per_source_tot.get(src, 0) + 1
+            per_source_use[src] = per_source_use.get(src, 0) + (1 if ok else 0)
+            method_counts[meth] = method_counts.get(meth, 0) + 1
+
+    cache_path = Path(cache_path)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        cache_path,
+        packed_bits=packed_bits,
+        usable=usable,
+        keys=np.asarray(keys, dtype=str),
+        mask_size=np.int32(mask_size),
+    )
+
+    n_usable = int(np.sum(usable))
+    per_source_usable_rate = {
+        src: round(per_source_use.get(src, 0) / max(1, tot), 4)
+        for src, tot in sorted(per_source_tot.items())
+    }
+    elapsed = round(time.time() - t0, 2)
+    return {
+        "n_total": n_total,
+        "n_usable": n_usable,
+        "usable_rate": round(n_usable / max(1, n_total), 4),
+        "methods": method_counts,
+        "per_source_usable_rate": per_source_usable_rate,
+        "elapsed_seconds": elapsed,
+        "cache_path": str(cache_path),
+    }
+
+
+class E2MaskCache:
+    """In-memory reader for precomputed packed-bitmask `.npz` caches."""
+
+    def __init__(self, cache_path: Path) -> None:
+        self.cache_path = Path(cache_path)
+        with np.load(self.cache_path, allow_pickle=False) as data:
+            self.packed_bits: np.ndarray = data["packed_bits"]
+            self.usable: np.ndarray = data["usable"].astype(bool)
+            self.keys: List[str] = [str(k) for k in data["keys"].tolist()]
+            self.mask_size: int = int(data["mask_size"])
+        self.key_to_idx: Dict[str, int] = {k: i for i, k in enumerate(self.keys)}
+
+    def __len__(self) -> int:
+        return len(self.keys)
+
+    def get_mask(self, storage_root: Optional[str], path: str) -> Optional[np.ndarray]:
+        """Return unpacked `(mask_size, mask_size)` `{0, 255}` uint8 mask or None if unusable/missing."""
+        key = _cache_key(storage_root, path)
+        idx = self.key_to_idx.get(key)
+        if idx is None and storage_root is not None:
+            idx = self.key_to_idx.get(_cache_key(None, path))
+        if idx is None or not bool(self.usable[idx]):
+            return None
+        n_bits = self.mask_size * self.mask_size
+        bits = np.unpackbits(self.packed_bits[idx])[:n_bits]
+        return (bits.reshape(self.mask_size, self.mask_size) * np.uint8(255))

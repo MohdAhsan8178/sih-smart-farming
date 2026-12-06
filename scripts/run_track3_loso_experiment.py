@@ -44,6 +44,7 @@ if str(ROOT) not in sys.path:
 from configs.classes import CLASS_NAMES
 from scripts.eval_loso_fold import aggregate_loso_folds, evaluate_single_fold
 from train import train_model_a
+from train.leaf_mask import build_e2_mask_cache
 
 
 def _utc_now() -> str:
@@ -238,6 +239,8 @@ def run_loso_experiment(
     wandb_prefix: str = "V4_Track3",
     max_runtime_hours: float = 0.0,
     resume_from_dir: Optional[Path] = None,
+    e2_bg_rand: bool = False,
+    e2_bg_prob: float = 0.5,
 ) -> Dict[str, Any]:
     """Run full LOSO training + EMA evaluation across all folds in v4_folds_dir."""
     t_start = time.time()
@@ -285,10 +288,33 @@ def run_loso_experiment(
         if extract_dir is not None
         else (output_dir / f"_tmp_v4_root_{os.getpid()}")
     )
+    e2_cache_dir = output_dir / "e2_mask_cache"
+    e2_cache_path: Optional[Path] = None
     try:
         _extract_and_verify_v4_tar(v4_tar=v4_tar, extract_root=extract_root, fold_dirs=fold_dirs)
         storage_root_map = {"v3": v3_root, "v4_additions": extract_root}
         storage_root_map_arg = f"v3={v3_root},v4_additions={extract_root}"
+
+        if e2_bg_rand:
+            train_frames = [pd.read_csv(fdir / "train.csv") for fdir in fold_dirs]
+            train_union = pd.concat(train_frames, ignore_index=True)
+            e2_cache_dir.mkdir(parents=True, exist_ok=True)
+            e2_cache_path = e2_cache_dir / "e2_masks.npz"
+            e2_stats = build_e2_mask_cache(
+                df_unique=train_union,
+                root_dir=v3_root,
+                storage_root_map=storage_root_map,
+                cache_path=e2_cache_path,
+                num_workers=max(1, int(num_workers)),
+            )
+            stats_out = output_dir / f"{exp_id}_e2_mask_cache_stats.json"
+            with open(stats_out, "w") as f:
+                json.dump(e2_stats, f, indent=2)
+            print(
+                f"[track3_runner] Built E2 mask cache: {e2_stats['n_usable']}/{e2_stats['n_total']} "
+                f"usable ({e2_stats['usable_rate']*100:.1f}%) in {e2_stats['elapsed_seconds']}s -> {stats_out}",
+                flush=True,
+            )
 
         fold_results: List[Dict[str, Any]] = []
         completed_folds: List[int] = []
@@ -306,6 +332,8 @@ def run_loso_experiment(
             wandb_name = f"{wandb_prefix}_{exp_id}_fold{fold_idx}_s{seed}"
             wandb_group = f"{wandb_prefix}_{exp_id}_s{seed}"
             wandb_tags_list = ["v4", "track3", "loso", exp_id, transform_preset, f"fold{fold_idx}"]
+            if e2_bg_rand:
+                wandb_tags_list.append("e2_bg_rand")
             wandb_tags_str = ",".join(wandb_tags_list)
 
             # 1. Skip already evaluated fold cleanly on resume
@@ -372,6 +400,10 @@ def run_loso_experiment(
                     train_argv.append("--pretrained")
                 else:
                     train_argv.append("--no_pretrained")
+                if e2_bg_rand:
+                    train_argv.extend(["--e2_bg_rand", "--e2_bg_prob", str(e2_bg_prob)])
+                    if e2_cache_path is not None:
+                        train_argv.extend(["--e2_mask_cache", str(e2_cache_path)])
 
                 train_model_a.main(train_argv)
 
@@ -451,6 +483,8 @@ def run_loso_experiment(
         )
         summary["exp_id"] = exp_id
         summary["transform_preset"] = transform_preset
+        summary["e2_bg_rand"] = bool(e2_bg_rand)
+        summary["e2_bg_prob"] = float(e2_bg_prob)
         summary["seed"] = int(seed)
         summary["epochs"] = int(epochs)
         summary["batch_size"] = int(batch_size)
@@ -484,6 +518,9 @@ def run_loso_experiment(
         if extract_root.exists():
             shutil.rmtree(extract_root, ignore_errors=True)
             print(f"[track3_runner] Cleaned temporary directory {extract_root}", flush=True)
+        if e2_cache_dir.exists():
+            shutil.rmtree(e2_cache_dir, ignore_errors=True)
+            print(f"[track3_runner] Cleaned temporary E2 mask cache {e2_cache_dir}", flush=True)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
@@ -515,6 +552,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--wandb_prefix", type=str, default="V4_Track3")
     parser.add_argument("--max_runtime_hours", type=float, default=0.0)
     parser.add_argument("--resume_from_dir", type=str, default="")
+    parser.add_argument("--e2_bg_rand", action="store_true", default=False)
+    parser.add_argument("--e2_bg_prob", type=float, default=0.5)
     args = parser.parse_args(argv)
 
     run_loso_experiment(
@@ -538,6 +577,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         wandb_prefix=args.wandb_prefix,
         max_runtime_hours=args.max_runtime_hours,
         resume_from_dir=Path(args.resume_from_dir) if args.resume_from_dir else None,
+        e2_bg_rand=bool(args.e2_bg_rand),
+        e2_bg_prob=float(args.e2_bg_prob),
     )
 
 

@@ -1030,6 +1030,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--compute_weights_from_train", action="store_true", default=False, help="Compute fold-aware class weights directly from train CSV (allows 0-count classes)")
     parser.add_argument("--storage_root_map", type=str, default="", help="Comma-separated key=path pairs for multi-root manifests (e.g. v3=/kaggle/...,v4_additions=/tmp/...)")
     parser.add_argument("--transform_preset", type=str, default="auto", choices=["auto", "baseline", "stage2", "e1_color_illum"], help="Training augmentation preset (default: auto)")
+    parser.add_argument("--e2_bg_rand", action="store_true", default=False, help="Enable E2 leaf-masking & background randomisation on train loader only")
+    parser.add_argument("--e2_bg_prob", type=float, default=0.5, help="Probability of applying E2 bg randomisation per training crop image")
+    parser.add_argument("--e2_mask_cache", type=str, default=None, help="Optional path to precomputed packed-bitmask .npz cache")
     parser.add_argument("--num_workers", type=int, default=DEFAULT_NUM_WORKERS, help="DataLoader num_workers")
     parser.add_argument("--eval_splits", action="store_true", default=True, help="Evaluate test splits on best checkpoint after training")
     parser.add_argument("--no_eval_splits", dest="eval_splits", action="store_false", help="Skip test split evaluation")
@@ -1065,7 +1068,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     storage_root_map = parse_storage_root_map(args.storage_root_map)
     print(
         f"[train_model_a] Stage: {args.stage} | Preset: {args.transform_preset} | Device: {device} | "
-        f"AMP: {use_amp} | Data Dir: {args.data_dir} | num_workers: {args.num_workers} | Deterministic: {args.deterministic}"
+        f"AMP: {use_amp} | e2_bg_rand: {args.e2_bg_rand} (p={args.e2_bg_prob}) | "
+        f"Data Dir: {args.data_dir} | num_workers: {args.num_workers} | Deterministic: {args.deterministic}"
     )
 
     # 2. Build DataLoaders (reads CSV manifests)
@@ -1081,6 +1085,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         path_prefix_strip=args.path_prefix_strip,
         storage_root_map=storage_root_map,
         transform_preset=args.transform_preset,
+        e2_bg_rand=bool(args.e2_bg_rand),
+        e2_bg_prob=float(args.e2_bg_prob),
+        e2_mask_cache_path=args.e2_mask_cache,
     )
 
     # Dynamic class taxonomy from loader's dataset

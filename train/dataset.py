@@ -6,7 +6,7 @@ Reference: ULTIMATE_IMPLEMENTATION_PLAN_1.md STEP 11 and AI_Handbook_4.md §6.6.
 import random
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 # Ensure repository root is on sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -18,6 +18,11 @@ from torch.utils.data import DataLoader, Dataset
 
 from configs.paths import ROOT, SPLITS, REPORTS
 from configs.train_config import BATCH_SIZE, IMAGE_SIZE, TILE_SIZE
+from train.leaf_mask import (
+    E2MaskCache,
+    composite_leaf_on_background,
+    segment_leaf_mask,
+)
 from train.transforms import (
     baseline_train_transform,
     e1_color_illum_transform,
@@ -52,12 +57,25 @@ class PlantDataset(Dataset):
         root_dir: Optional[Union[str, Path]] = None,
         path_prefix_strip: str = "",
         storage_root_map: Optional[Dict[str, Union[str, Path]]] = None,
+        e2_bg_rand: bool = False,
+        e2_bg_prob: float = 0.5,
+        e2_mask_cache_path: Optional[Union[str, Path]] = None,
+        e2_bg_pool_paths: Optional[Sequence[Path]] = None,
     ):
         self.root_dir = Path(root_dir) if root_dir is not None else ROOT
         self.transform = transform
         self.is_train = is_train
         self.slicing_factor = max(0, int(slicing_factor))
         self.tile_size = int(tile_size)
+        self.e2_bg_rand = bool(e2_bg_rand) and bool(is_train)
+        self.e2_bg_prob = float(e2_bg_prob)
+        self.e2_mask_cache_path: Optional[Path] = (
+            Path(e2_mask_cache_path) if (self.e2_bg_rand and e2_mask_cache_path is not None) else None
+        )
+        self.e2_bg_pool_paths: Optional[List[Path]] = (
+            [Path(p) for p in e2_bg_pool_paths] if (self.e2_bg_rand and e2_bg_pool_paths is not None) else None
+        )
+        self._e2_mask_cache: Optional[E2MaskCache] = None
         self.storage_root_map: Optional[Dict[str, Path]] = (
             {str(k): Path(v) for k, v in storage_root_map.items()}
             if storage_root_map is not None
@@ -213,6 +231,47 @@ class PlantDataset(Dataset):
         x = np.random.randint(0, w - crop_w + 1) if w > crop_w else 0
         return img[y:y + crop_h, x:x + crop_w]
 
+    def _get_e2_mask_cache(self) -> Optional[E2MaskCache]:
+        if self._e2_mask_cache is None and self.e2_mask_cache_path is not None:
+            self._e2_mask_cache = E2MaskCache(self.e2_mask_cache_path)
+        return self._e2_mask_cache
+
+    def _apply_e2_if_enabled(self, img: np.ndarray, img_idx: int, label_str: str) -> np.ndarray:
+        if not self.e2_bg_rand or not self.is_train or label_str == "not_crop":
+            return img
+        if float(np.random.random()) >= self.e2_bg_prob:
+            return img
+
+        h, w = img.shape[:2]
+        if min(h, w) > 384:
+            scale = 384.0 / float(min(h, w))
+            new_w = max(1, int(round(w * scale)))
+            new_h = max(1, int(round(h * scale)))
+            img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            h, w = img.shape[:2]
+
+        cache = self._get_e2_mask_cache()
+        if cache is not None:
+            sr = self.storage_roots[img_idx] if self.storage_roots is not None else None
+            mask_small = cache.get_mask(sr, self.image_paths[img_idx])
+        else:
+            resized = cv2.resize(img, (224, 224), interpolation=cv2.INTER_AREA)
+            m_u8, meta = segment_leaf_mask(resized)
+            mask_small = m_u8 if meta["usable_for_composite"] else None
+
+        if mask_small is None:
+            return img
+
+        mask_resized = cv2.resize(mask_small, (w, h), interpolation=cv2.INTER_NEAREST)
+        rng = np.random.default_rng(int(np.random.randint(0, 2**31 - 1)))
+        comp_img, _ = composite_leaf_on_background(
+            rgb_uint8=img,
+            mask_uint8=mask_resized,
+            rng=rng,
+            bg_pool_paths=self.e2_bg_pool_paths,
+        )
+        return comp_img
+
     def __getitem__(self, index: int) -> Tuple[torch.Tensor, int]:
         img_idx, is_slice = self.samples[index]
         path_str = self.image_paths[img_idx]
@@ -226,6 +285,7 @@ class PlantDataset(Dataset):
         target = int(self.class_to_idx[label_str])
 
         img = self._load_rgb_image(img_idx)
+        img = self._apply_e2_if_enabled(img, img_idx, label_str)
 
         if is_slice:
             img = self._extract_tile_crop(img)
@@ -265,6 +325,10 @@ def build_loaders(
     path_prefix_strip: str = "",
     storage_root_map: Optional[Dict[str, Union[str, Path]]] = None,
     transform_preset: str = "auto",
+    e2_bg_rand: bool = False,
+    e2_bg_prob: float = 0.5,
+    e2_mask_cache_path: Optional[Union[str, Path]] = None,
+    e2_bg_pool_paths: Optional[Sequence[Path]] = None,
 ) -> Tuple[DataLoader, DataLoader]:
     """
     Constructs train and validation DataLoaders.
@@ -305,6 +369,10 @@ def build_loaders(
         root_dir=root_dir,
         path_prefix_strip=path_prefix_strip,
         storage_root_map=storage_root_map,
+        e2_bg_rand=e2_bg_rand,
+        e2_bg_prob=e2_bg_prob,
+        e2_mask_cache_path=e2_mask_cache_path,
+        e2_bg_pool_paths=e2_bg_pool_paths,
     )
 
     val_ds = PlantDataset(
@@ -317,7 +385,25 @@ def build_loaders(
         root_dir=root_dir,
         path_prefix_strip=path_prefix_strip,
         storage_root_map=storage_root_map,
+        e2_bg_rand=False,
     )
+
+    if e2_bg_rand and train_ds.e2_bg_pool_paths is None:
+        val_resolved = {
+            str(val_ds._resolve_image_path(i).resolve())
+            for i in range(len(val_ds.image_paths))
+        }
+        train_nc_paths = [
+            train_ds._resolve_image_path(i)
+            for i, lbl in enumerate(train_ds.labels)
+            if lbl == "not_crop"
+        ]
+        leaked = [p for p in train_nc_paths if str(p.resolve()) in val_resolved]
+        if leaked:
+            raise RuntimeError(
+                f"Strict fold isolation violated: {len(leaked)} val path(s) in train not_crop bg pool"
+            )
+        train_ds.e2_bg_pool_paths = train_nc_paths
 
     generator = torch.Generator()
     generator.manual_seed(seed)

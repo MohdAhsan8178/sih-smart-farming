@@ -240,6 +240,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     _render_sheet(sheet_items[:15], out_dir / "e2_30_masks_part1.png")
     _render_sheet(sheet_items[15:30], out_dir / "e2_30_masks_part2.png")
+    fix_indices = [0, 8, 11, 12, 24]  # 1-based rows #1, #9, #12, #13, #25
+    fix_items = [sheet_items[idx] for idx in fix_indices if idx < len(sheet_items)]
+    _render_sheet(fix_items, out_dir / "e2_fix_check_5rows.png")
     pd.DataFrame(manifest_rows).to_csv(out_dir / "e2_30_masks_manifest.csv", index=False)
 
     # 2. Larger stratified benchmark: 10 images per crop source
