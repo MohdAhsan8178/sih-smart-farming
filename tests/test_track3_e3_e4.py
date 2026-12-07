@@ -22,6 +22,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from configs.classes import CLASS_NAMES, IDX
 from scripts.run_track3_loso_experiment import run_loso_experiment
 from train.dataset import PlantDataset, build_loaders, build_source_balanced_sampler
+from train import train_model_a
 from train.train_model_a import train_one_epoch
 
 
@@ -272,3 +273,138 @@ def test_e3_e4_end_to_end_synthetic_dry_run_and_kaggle_metadata(tmp_path: Path) 
     assert tm0["e3_tile_view"] is True
     assert tm0["e4_source_balanced"] is True
     assert tm0["e4_groupdro"] is True
+
+
+def test_e4a_source_balanced_uses_uniform_present_weights_not_double_weighted(tmp_path: Path) -> None:
+    img = np.full((64, 64, 3), (35, 160, 25), dtype=np.uint8)
+    img_path = tmp_path / "leaf.png"
+    _write_rgb(img_path, img)
+
+    # Imbalanced fold: rice__blast (8 rows), sugarcane__healthy (2 rows), not_crop (2 rows); other classes absent
+    train_rows = (
+        [{"path": "leaf.png", "label": "rice__blast", "source_dataset": "src_a"} for _ in range(8)]
+        + [{"path": "leaf.png", "label": "sugarcane__healthy", "source_dataset": "src_b"} for _ in range(2)]
+        + [{"path": "leaf.png", "label": "not_crop", "source_dataset": "not_crop"} for _ in range(2)]
+    )
+    val_rows = [
+        {"path": "leaf.png", "label": "rice__blast", "source_dataset": "src_a"},
+        {"path": "leaf.png", "label": "sugarcane__healthy", "source_dataset": "src_b"},
+    ]
+    train_csv = tmp_path / "train.csv"
+    val_csv = tmp_path / "val.csv"
+    pd.DataFrame(train_rows).to_csv(train_csv, index=False)
+    pd.DataFrame(val_rows).to_csv(val_csv, index=False)
+
+    # 1. E4a (--e4_source_balanced): uniform 1.0 for present classes, 0.0 for absent classes
+    e4a_dir = tmp_path / "e4a"
+    e4a_ckpt = e4a_dir / "best.pt"
+    e4a_metrics = e4a_dir / "train_metrics.json"
+    train_model_a.main([
+        "--stage", "1",
+        "--transform_preset", "baseline",
+        "--compute_weights_from_train",
+        "--e4_source_balanced",
+        "--train_csv", str(train_csv),
+        "--val_csv", str(val_csv),
+        "--data_dir", str(tmp_path),
+        "--epochs", "1",
+        "--max_steps", "1",
+        "--batch_size", "4",
+        "--num_workers", "0",
+        "--seed", "42",
+        "--device", "cpu",
+        "--no_pretrained",
+        "--no_eval_splits",
+        "--no_wandb",
+        "--out", str(e4a_ckpt),
+        "--metrics_out", str(e4a_metrics),
+    ])
+
+    ckpt_a = torch.load(e4a_dir / "last.pt", map_location="cpu")
+    cw_a = ckpt_a["class_weights"]
+    present = {"rice__blast", "sugarcane__healthy", "not_crop"}
+    for cname, idx in IDX.items():
+        expected = 1.0 if cname in present else 0.0
+        assert float(cw_a[idx]) == pytest.approx(expected), f"E4a class_weights[{cname}]={cw_a[idx]}, expected {expected}"
+    tm_a = json.loads(e4a_metrics.read_text(encoding="utf-8"))
+    assert tm_a["e4_source_balanced"] is True
+    assert tm_a["groupdro_q_final"] is None
+
+    # 2. E4b (--e4_groupdro alone): non-uniform sqrt-inverse-freq weights + groupdro_q_final logged
+    e4b_dir = tmp_path / "e4b"
+    e4b_ckpt = e4b_dir / "best.pt"
+    e4b_metrics = e4b_dir / "train_metrics.json"
+    train_model_a.main([
+        "--stage", "1",
+        "--transform_preset", "baseline",
+        "--compute_weights_from_train",
+        "--e4_groupdro",
+        "--groupdro_eta", "0.01",
+        "--train_csv", str(train_csv),
+        "--val_csv", str(val_csv),
+        "--data_dir", str(tmp_path),
+        "--epochs", "1",
+        "--max_steps", "1",
+        "--batch_size", "4",
+        "--num_workers", "0",
+        "--seed", "42",
+        "--device", "cpu",
+        "--no_pretrained",
+        "--no_eval_splits",
+        "--no_wandb",
+        "--out", str(e4b_ckpt),
+        "--metrics_out", str(e4b_metrics),
+    ])
+
+    ckpt_b = torch.load(e4b_dir / "last.pt", map_location="cpu")
+    cw_b = ckpt_b["class_weights"]
+    assert float(cw_b[IDX["sugarcane__healthy"]]) > float(cw_b[IDX["rice__blast"]]) > 0.0
+    assert float(cw_b[IDX["rice__smut" if "rice__smut" in IDX else "sugarcane__smut"]]) == pytest.approx(0.0)
+    tm_b = json.loads(e4b_metrics.read_text(encoding="utf-8"))
+    assert tm_b["e4_groupdro"] is True
+    assert isinstance(tm_b["groupdro_q_final"], dict)
+    assert set(tm_b["groupdro_q_final"].keys()) == {"not_crop", "src_a", "src_b"}
+    assert sum(tm_b["groupdro_q_final"].values()) == pytest.approx(1.0, abs=1e-4)
+
+
+def test_kaggle_e4a_and_e4b_kernel_metadata_and_ast_valid() -> None:
+    specs = [
+        (
+            REPO_ROOT / "kaggle" / "track3_e4a_source_balanced",
+            "mohdahsan8178/aegis-track-3-e4a-source-balanced",
+            "AEGIS Track 3 E4a Source Balanced",
+            "run_e4a_source_balanced.py",
+            "--e4_source_balanced",
+            "--e4_groupdro",
+        ),
+        (
+            REPO_ROOT / "kaggle" / "track3_e4b_groupdro",
+            "mohdahsan8178/aegis-track-3-e4b-groupdro",
+            "AEGIS Track 3 E4b GroupDRO",
+            "run_e4b_groupdro.py",
+            "--e4_groupdro",
+            "--e4_source_balanced",
+        ),
+    ]
+    for kdir, expected_id, expected_title, code_file, required_flag, forbidden_flag in specs:
+        meta_path = kdir / "kernel-metadata.json"
+        script_path = kdir / code_file
+        assert meta_path.exists()
+        assert script_path.exists()
+
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert meta["id"] == expected_id
+        assert meta["title"] == expected_title
+        assert meta["code_file"] == code_file
+        assert meta["enable_gpu"] is True
+        assert meta["enable_internet"] is True
+        assert meta["is_private"] is True
+        assert "mohdahsan8178/sih-smart-farming-dataset" in meta["dataset_sources"]
+        assert "mohdahsan8178/aegis-track3-code" in meta["dataset_sources"]
+        assert "mohdahsan8178/aegis-track-2-build-v4-dataset" in meta["kernel_sources"]
+
+        src = script_path.read_text(encoding="utf-8")
+        ast.parse(src)
+        assert required_flag in src
+        assert forbidden_flag not in src
+

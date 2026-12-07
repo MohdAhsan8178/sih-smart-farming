@@ -1196,11 +1196,23 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     # Load or compute fold-aware class weights reordered strictly to class_names
     if args.compute_weights_from_train:
-        class_weights = compute_fold_class_weights(
-            train_csv_or_df=train_loader.dataset.df,
-            class_names=class_names,
-            device=device,
-        )
+        if args.e4_source_balanced:
+            present_labels = set(train_loader.dataset.df['label'].astype(str).tolist())
+            class_weights = torch.tensor(
+                [1.0 if cname in present_labels else 0.0 for cname in class_names],
+                dtype=torch.float32,
+                device=device,
+            )
+            print(
+                "[train_model_a] e4_source_balanced=True: using uniform present-class loss weights "
+                "(1.0 present / 0.0 absent) to avoid double-correcting class imbalance."
+            )
+        else:
+            class_weights = compute_fold_class_weights(
+                train_csv_or_df=train_loader.dataset.df,
+                class_names=class_names,
+                device=device,
+            )
     else:
         class_weights = load_class_weights(
             weights_path=args.class_weights_path,
@@ -1608,6 +1620,14 @@ def main(argv: Optional[List[str]] = None) -> None:
             'e4_source_balanced': bool(args.e4_source_balanced),
             'e4_groupdro': bool(args.e4_groupdro),
             'groupdro_eta': float(args.groupdro_eta),
+            'groupdro_q_final': (
+                {
+                    name: round(float(groupdro_q[i].item()), 6)
+                    for i, name in enumerate(train_loader.dataset.group_names)
+                }
+                if (args.e4_groupdro and groupdro_q is not None)
+                else None
+            ),
             'best_metrics': best_metrics,
             'history': metrics_history,
         }

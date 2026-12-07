@@ -1,0 +1,20 @@
+{
+  "id": "mohdahsan8178/aegis-track-3-e4b-groupdro",
+  "title": "AEGIS Track 3 E4b GroupDRO",
+  "code_file": "run_e4b_groupdro.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "mohdahsan8178/sih-smart-farming-dataset",
+    "mohdahsan8178/aegis-track3-code"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "mohdahsan8178/aegis-track-2-build-v4-dataset"
+  ],
+  "model_sources": []
+}
