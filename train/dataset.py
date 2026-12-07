@@ -14,10 +14,18 @@ import cv2
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 from configs.paths import ROOT, SPLITS, REPORTS
-from configs.train_config import BATCH_SIZE, IMAGE_SIZE, TILE_SIZE
+from configs.train_config import (
+    BATCH_SIZE,
+    IMAGE_SIZE,
+    TILE_GRID,
+    TILE_MIN_VEG_FRACTION,
+    TILE_OVERLAP,
+    TILE_SIZE,
+)
+from core.indices import PROVISIONAL_EXG_VEG_THRESHOLD, rgb_to_bandmap, vegetation_mask
 from train.leaf_mask import (
     E2MaskCache,
     composite_leaf_on_background,
@@ -61,6 +69,9 @@ class PlantDataset(Dataset):
         e2_bg_prob: float = 0.5,
         e2_mask_cache_path: Optional[Union[str, Path]] = None,
         e2_bg_pool_paths: Optional[Sequence[Path]] = None,
+        e3_tile_view: bool = False,
+        e3_min_veg_frac: float = TILE_MIN_VEG_FRACTION,
+        return_group: bool = False,
     ):
         self.root_dir = Path(root_dir) if root_dir is not None else ROOT
         self.transform = transform
@@ -69,6 +80,9 @@ class PlantDataset(Dataset):
         self.tile_size = int(tile_size)
         self.e2_bg_rand = bool(e2_bg_rand) and bool(is_train)
         self.e2_bg_prob = float(e2_bg_prob)
+        self.e3_tile_view = bool(e3_tile_view) and bool(is_train)
+        self.e3_min_veg_frac = float(e3_min_veg_frac)
+        self.return_group = bool(return_group)
         self.e2_mask_cache_path: Optional[Path] = (
             Path(e2_mask_cache_path) if (self.e2_bg_rand and e2_mask_cache_path is not None) else None
         )
@@ -131,6 +145,22 @@ class PlantDataset(Dataset):
         # Pre-filter or validate labels
         self.labels = self.df['label'].astype(str).tolist()
         self.image_paths = self.df['path'].astype(str).tolist()
+        if 'source_dataset' in self.df.columns:
+            self.sources: List[str] = self.df['source_dataset'].astype(str).tolist()
+            self.group_names: List[str] = sorted(set(self.sources))
+            self.group_to_idx: Dict[str, int] = {g: i for i, g in enumerate(self.group_names)}
+            self.group_ids: List[int] = [self.group_to_idx[s] for s in self.sources]
+            self.num_groups: int = len(self.group_names)
+        else:
+            if self.return_group:
+                raise ValueError(
+                    "return_group=True requires a 'source_dataset' column in the manifest."
+                )
+            self.sources = ["unknown"] * len(self.labels)
+            self.group_names = []
+            self.group_to_idx = {}
+            self.group_ids = [0] * len(self.labels)
+            self.num_groups = 0
 
         self.storage_roots: Optional[List[str]] = None
         if self.storage_root_map is not None:
@@ -231,6 +261,36 @@ class PlantDataset(Dataset):
         x = np.random.randint(0, w - crop_w + 1) if w > crop_w else 0
         return img[y:y + crop_h, x:x + crop_w]
 
+    def _extract_e3_tile_crop(self, img: np.ndarray) -> Tuple[np.ndarray, bool]:
+        """Extract a native tile_size crop matching edge/tiler.py 3x3 grid (50%) or random window (50%)."""
+        h, w = img.shape[:2]
+        crop_h = min(self.tile_size, h)
+        crop_w = min(self.tile_size, w)
+        did_crop = (h > crop_h or w > crop_w)
+        if not did_crop:
+            return img, False
+
+        if float(np.random.random()) < 0.5:
+            # 3x3 TILE_OVERLAP=0.20 grid coordinates (matches edge/tiler.py on 832x832, scales cleanly to h/w)
+            step = int(self.tile_size * (1.0 - TILE_OVERLAP))
+            footprint = self.tile_size + (TILE_GRID - 1) * step
+            denom = max(1, footprint - self.tile_size)
+            y_opts = [
+                min(h - crop_h, int(round((i * step) * (h - crop_h) / float(denom)))) if h > crop_h else 0
+                for i in range(TILE_GRID)
+            ]
+            x_opts = [
+                min(w - crop_w, int(round((i * step) * (w - crop_w) / float(denom)))) if w > crop_w else 0
+                for i in range(TILE_GRID)
+            ]
+            y = int(y_opts[int(np.random.randint(0, TILE_GRID))])
+            x = int(x_opts[int(np.random.randint(0, TILE_GRID))])
+        else:
+            y = int(np.random.randint(0, h - crop_h + 1)) if h > crop_h else 0
+            x = int(np.random.randint(0, w - crop_w + 1)) if w > crop_w else 0
+
+        return img[y:y + crop_h, x:x + crop_w], True
+
     def _get_e2_mask_cache(self) -> Optional[E2MaskCache]:
         if self._e2_mask_cache is None and self.e2_mask_cache_path is not None:
             self._e2_mask_cache = E2MaskCache(self.e2_mask_cache_path)
@@ -272,9 +332,8 @@ class PlantDataset(Dataset):
         )
         return comp_img
 
-    def __getitem__(self, index: int) -> Tuple[torch.Tensor, int]:
+    def __getitem__(self, index: int) -> Union[Tuple[torch.Tensor, int], Tuple[torch.Tensor, int, int]]:
         img_idx, is_slice = self.samples[index]
-        path_str = self.image_paths[img_idx]
         label_str = self.labels[img_idx]
 
         if label_str not in self.class_to_idx:
@@ -288,7 +347,17 @@ class PlantDataset(Dataset):
         img = self._apply_e2_if_enabled(img, img_idx, label_str)
 
         if is_slice:
-            img = self._extract_tile_crop(img)
+            if self.is_train and self.e3_tile_view:
+                img, did_crop = self._extract_e3_tile_crop(img)
+                if did_crop and label_str != "not_crop" and "not_crop" in self.class_to_idx:
+                    _, veg_fraction = vegetation_mask(
+                        rgb_to_bandmap(img),
+                        thresh=PROVISIONAL_EXG_VEG_THRESHOLD,
+                    )
+                    if veg_fraction < self.e3_min_veg_frac:
+                        target = int(self.class_to_idx["not_crop"])
+            else:
+                img = self._extract_tile_crop(img)
 
         if self.transform is not None:
             augmented = self.transform(image=img)
@@ -297,7 +366,49 @@ class PlantDataset(Dataset):
             # Fallback if no transform passed
             tensor = torch.from_numpy(img.transpose(2, 0, 1)).float() / 255.0
 
+        if self.return_group:
+            return tensor, target, int(self.group_ids[img_idx])
         return tensor, target
+
+
+def build_source_balanced_sampler(
+    train_ds: PlantDataset,
+    seed: int = 42,
+) -> WeightedRandomSampler:
+    """
+    Build a WeightedRandomSampler that balances sampling probability across
+    (label, source_dataset) pairs: each present class receives equal total mass,
+    split equally across the sources containing that class.
+    """
+    if len(train_ds.samples) == 0:
+        raise ValueError("Cannot build source-balanced sampler for an empty dataset.")
+
+    sources_per_class: Dict[str, set] = {}
+    pair_counts: Dict[Tuple[str, str], int] = {}
+    sample_pairs: List[Tuple[str, str]] = []
+
+    for img_idx, _ in train_ds.samples:
+        lbl = train_ds.labels[img_idx]
+        src = train_ds.sources[img_idx]
+        pair = (lbl, src)
+        sample_pairs.append(pair)
+        sources_per_class.setdefault(lbl, set()).add(src)
+        pair_counts[pair] = pair_counts.get(pair, 0) + 1
+
+    num_present_classes = len(sources_per_class)
+    weights = [
+        1.0 / (num_present_classes * len(sources_per_class[lbl]) * pair_counts[(lbl, src)])
+        for lbl, src in sample_pairs
+    ]
+    weights_t = torch.as_tensor(weights, dtype=torch.double)
+    gen = torch.Generator()
+    gen.manual_seed(int(seed))
+    return WeightedRandomSampler(
+        weights=weights_t,
+        num_samples=len(train_ds),
+        replacement=True,
+        generator=gen,
+    )
 
 
 def seed_worker(worker_id: int) -> None:
@@ -329,6 +440,10 @@ def build_loaders(
     e2_bg_prob: float = 0.5,
     e2_mask_cache_path: Optional[Union[str, Path]] = None,
     e2_bg_pool_paths: Optional[Sequence[Path]] = None,
+    e3_tile_view: bool = False,
+    e3_min_veg_frac: float = TILE_MIN_VEG_FRACTION,
+    e4_source_balanced: bool = False,
+    return_group: bool = False,
 ) -> Tuple[DataLoader, DataLoader]:
     """
     Constructs train and validation DataLoaders.
@@ -364,7 +479,7 @@ def build_loaders(
         transform=train_tf,
         class_to_idx=class_to_idx,
         is_train=True,
-        slicing_factor=slicing_factor if stage == 2 else 0,
+        slicing_factor=slicing_factor,
         enforce_manifest_agreement=enforce_manifest_agreement,
         root_dir=root_dir,
         path_prefix_strip=path_prefix_strip,
@@ -373,6 +488,9 @@ def build_loaders(
         e2_bg_prob=e2_bg_prob,
         e2_mask_cache_path=e2_mask_cache_path,
         e2_bg_pool_paths=e2_bg_pool_paths,
+        e3_tile_view=e3_tile_view,
+        e3_min_veg_frac=e3_min_veg_frac,
+        return_group=return_group,
     )
 
     val_ds = PlantDataset(
@@ -408,16 +526,30 @@ def build_loaders(
     generator = torch.Generator()
     generator.manual_seed(seed)
 
-    train_loader = DataLoader(
-        train_ds,
-        batch_size=bs,
-        shuffle=True,
-        num_workers=num_workers,
-        pin_memory=torch.cuda.is_available(),
-        drop_last=False,
-        worker_init_fn=seed_worker,
-        generator=generator,
-    )
+    if e4_source_balanced:
+        train_sampler = build_source_balanced_sampler(train_ds, seed=seed)
+        train_loader = DataLoader(
+            train_ds,
+            batch_size=bs,
+            sampler=train_sampler,
+            shuffle=False,
+            num_workers=num_workers,
+            pin_memory=torch.cuda.is_available(),
+            drop_last=False,
+            worker_init_fn=seed_worker,
+            generator=generator,
+        )
+    else:
+        train_loader = DataLoader(
+            train_ds,
+            batch_size=bs,
+            shuffle=True,
+            num_workers=num_workers,
+            pin_memory=torch.cuda.is_available(),
+            drop_last=False,
+            worker_init_fn=seed_worker,
+            generator=generator,
+        )
 
     val_loader = DataLoader(
         val_ds,

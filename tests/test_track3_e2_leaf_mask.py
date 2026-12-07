@@ -315,7 +315,7 @@ def test_kaggle_e2_kernel_metadata_and_ast_valid() -> None:
     assert script_path.exists()
 
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    assert meta["id"] == "mohdahsan8178/aegis-track-3-e2-bg-rand"
+    assert meta["id"] == "mohdahsan8178/aegis-track-3-e2-bg-randomisation"
     assert meta["is_private"] is True
     assert meta["enable_gpu"] is True
     assert meta["enable_internet"] is True

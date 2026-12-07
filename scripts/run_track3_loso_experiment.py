@@ -241,6 +241,12 @@ def run_loso_experiment(
     resume_from_dir: Optional[Path] = None,
     e2_bg_rand: bool = False,
     e2_bg_prob: float = 0.5,
+    slicing_factor: int = 0,
+    e3_tile_view: bool = False,
+    e3_min_veg_frac: float = 0.40,
+    e4_source_balanced: bool = False,
+    e4_groupdro: bool = False,
+    groupdro_eta: float = 0.01,
 ) -> Dict[str, Any]:
     """Run full LOSO training + EMA evaluation across all folds in v4_folds_dir."""
     t_start = time.time()
@@ -334,6 +340,12 @@ def run_loso_experiment(
             wandb_tags_list = ["v4", "track3", "loso", exp_id, transform_preset, f"fold{fold_idx}"]
             if e2_bg_rand:
                 wandb_tags_list.append("e2_bg_rand")
+            if e3_tile_view:
+                wandb_tags_list.append("e3_tile_view")
+            if e4_source_balanced:
+                wandb_tags_list.append("e4_source_balanced")
+            if e4_groupdro:
+                wandb_tags_list.append("e4_groupdro")
             wandb_tags_str = ",".join(wandb_tags_list)
 
             # 1. Skip already evaluated fold cleanly on resume
@@ -404,6 +416,14 @@ def run_loso_experiment(
                     train_argv.extend(["--e2_bg_rand", "--e2_bg_prob", str(e2_bg_prob)])
                     if e2_cache_path is not None:
                         train_argv.extend(["--e2_mask_cache", str(e2_cache_path)])
+                if slicing_factor > 0:
+                    train_argv.extend(["--slicing_factor", str(slicing_factor)])
+                if e3_tile_view:
+                    train_argv.extend(["--e3_tile_view", "--e3_min_veg_frac", str(e3_min_veg_frac)])
+                if e4_source_balanced:
+                    train_argv.append("--e4_source_balanced")
+                if e4_groupdro:
+                    train_argv.extend(["--e4_groupdro", "--groupdro_eta", str(groupdro_eta)])
 
                 train_model_a.main(train_argv)
 
@@ -485,6 +505,12 @@ def run_loso_experiment(
         summary["transform_preset"] = transform_preset
         summary["e2_bg_rand"] = bool(e2_bg_rand)
         summary["e2_bg_prob"] = float(e2_bg_prob)
+        summary["slicing_factor"] = int(slicing_factor)
+        summary["e3_tile_view"] = bool(e3_tile_view)
+        summary["e3_min_veg_frac"] = float(e3_min_veg_frac)
+        summary["e4_source_balanced"] = bool(e4_source_balanced)
+        summary["e4_groupdro"] = bool(e4_groupdro)
+        summary["groupdro_eta"] = float(groupdro_eta)
         summary["seed"] = int(seed)
         summary["epochs"] = int(epochs)
         summary["batch_size"] = int(batch_size)
@@ -554,6 +580,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--resume_from_dir", type=str, default="")
     parser.add_argument("--e2_bg_rand", action="store_true", default=False)
     parser.add_argument("--e2_bg_prob", type=float, default=0.5)
+    parser.add_argument("--slicing_factor", type=int, default=0)
+    parser.add_argument("--e3_tile_view", action="store_true", default=False)
+    parser.add_argument("--e3_min_veg_frac", type=float, default=0.40)
+    parser.add_argument("--e4_source_balanced", action="store_true", default=False)
+    parser.add_argument("--e4_groupdro", action="store_true", default=False)
+    parser.add_argument("--groupdro_eta", type=float, default=0.01)
     args = parser.parse_args(argv)
 
     run_loso_experiment(
@@ -579,6 +611,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         resume_from_dir=Path(args.resume_from_dir) if args.resume_from_dir else None,
         e2_bg_rand=bool(args.e2_bg_rand),
         e2_bg_prob=float(args.e2_bg_prob),
+        slicing_factor=int(args.slicing_factor),
+        e3_tile_view=bool(args.e3_tile_view),
+        e3_min_veg_frac=float(args.e3_min_veg_frac),
+        e4_source_balanced=bool(args.e4_source_balanced),
+        e4_groupdro=bool(args.e4_groupdro),
+        groupdro_eta=float(args.groupdro_eta),
     )
 
 

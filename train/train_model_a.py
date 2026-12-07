@@ -229,6 +229,9 @@ def train_one_epoch(
     base_decay: float = EMA_DECAY,
     use_ema_warmup: bool = True,
     stats_out: Optional[Dict[str, float]] = None,
+    groupdro_q: Optional[torch.Tensor] = None,
+    groupdro_eta: float = 0.01,
+    criterion_per_sample: Optional[nn.Module] = None,
 ) -> Tuple[float, List[float]]:
     model.train()
     total_loss = 0.0
@@ -242,9 +245,15 @@ def train_one_epoch(
     if scaler is None:
         scaler = torch.amp.GradScaler('cuda', enabled=use_amp)
 
-    for step, (images, targets) in enumerate(loader):
+    for step, batch in enumerate(loader):
         if max_steps is not None and step >= max_steps:
             break
+
+        if len(batch) == 3:
+            images, targets, group_ids = batch
+        else:
+            images, targets = batch
+            group_ids = None
 
         batch_n = int(targets.shape[0])
         n_samples += batch_n
@@ -256,7 +265,23 @@ def train_one_epoch(
 
         with torch.amp.autocast('cuda', enabled=use_amp):
             outputs = model(images_dev)
-            loss = criterion(outputs, targets_dev)
+            if groupdro_q is not None and group_ids is not None and criterion_per_sample is not None:
+                group_ids_dev = group_ids.to(device, non_blocking=True)
+                sample_losses = criterion_per_sample(outputs, targets_dev)
+                unique_groups = torch.unique(group_ids_dev)
+                group_losses = torch.stack([
+                    sample_losses[group_ids_dev == g].mean() for g in unique_groups
+                ])
+                with torch.no_grad():
+                    groupdro_q[unique_groups] = groupdro_q[unique_groups] * torch.exp(
+                        float(groupdro_eta) * group_losses.detach().float()
+                    )
+                    groupdro_q.div_(groupdro_q.sum().clamp_min(1e-12))
+                q_present = groupdro_q[unique_groups]
+                q_present = q_present / q_present.sum().clamp_min(1e-12)
+                loss = (q_present.to(group_losses.dtype) * group_losses).sum()
+            else:
+                loss = criterion(outputs, targets_dev)
 
         scaler.scale(loss).backward()
         if GRAD_CLIP > 0.0:
@@ -469,6 +494,12 @@ def get_train_config_dict(args: Optional[argparse.Namespace] = None) -> Dict[str
             "transform_preset": getattr(args, "transform_preset", "auto"),
             "compute_weights_from_train": getattr(args, "compute_weights_from_train", False),
             "num_workers": getattr(args, "num_workers", DEFAULT_NUM_WORKERS),
+            "slicing_factor": getattr(args, "slicing_factor", 0),
+            "e3_tile_view": getattr(args, "e3_tile_view", False),
+            "e3_min_veg_frac": getattr(args, "e3_min_veg_frac", train_cfg.TILE_MIN_VEG_FRACTION),
+            "e4_source_balanced": getattr(args, "e4_source_balanced", False),
+            "e4_groupdro": getattr(args, "e4_groupdro", False),
+            "groupdro_eta": getattr(args, "groupdro_eta", 0.01),
         }
         cfg_dict.update({k.upper(): v for k, v in cli_keys.items()})
     return cfg_dict
@@ -1033,6 +1064,12 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--e2_bg_rand", action="store_true", default=False, help="Enable E2 leaf-masking & background randomisation on train loader only")
     parser.add_argument("--e2_bg_prob", type=float, default=0.5, help="Probability of applying E2 bg randomisation per training crop image")
     parser.add_argument("--e2_mask_cache", type=str, default=None, help="Optional path to precomputed packed-bitmask .npz cache")
+    parser.add_argument("--slicing_factor", type=int, default=0, help="Number of tile crops per training image (0 disables slicing)")
+    parser.add_argument("--e3_tile_view", action="store_true", default=False, help="Enable E3 native 320x320 tile crops with ExG not_crop relabelling")
+    parser.add_argument("--e3_min_veg_frac", type=float, default=train_cfg.TILE_MIN_VEG_FRACTION, help="Minimum ExG vegetation fraction for E3 tile crops before relabelling to not_crop")
+    parser.add_argument("--e4_source_balanced", action="store_true", default=False, help="Enable E4 (label, source_dataset) balanced training sampler")
+    parser.add_argument("--e4_groupdro", action="store_true", default=False, help="Enable E4 Sagawa et al. (2020) GroupDRO over source_dataset groups")
+    parser.add_argument("--groupdro_eta", type=float, default=0.01, help="GroupDRO adversary step size eta")
     parser.add_argument("--num_workers", type=int, default=DEFAULT_NUM_WORKERS, help="DataLoader num_workers")
     parser.add_argument("--eval_splits", action="store_true", default=True, help="Evaluate test splits on best checkpoint after training")
     parser.add_argument("--no_eval_splits", dest="eval_splits", action="store_false", help="Skip test split evaluation")
@@ -1069,6 +1106,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     print(
         f"[train_model_a] Stage: {args.stage} | Preset: {args.transform_preset} | Device: {device} | "
         f"AMP: {use_amp} | e2_bg_rand: {args.e2_bg_rand} (p={args.e2_bg_prob}) | "
+        f"slicing_factor: {args.slicing_factor} | e3_tile_view: {args.e3_tile_view} (min_veg={args.e3_min_veg_frac}) | "
+        f"e4_source_balanced: {args.e4_source_balanced} | e4_groupdro: {args.e4_groupdro} (eta={args.groupdro_eta}) | "
         f"Data Dir: {args.data_dir} | num_workers: {args.num_workers} | Deterministic: {args.deterministic}"
     )
 
@@ -1079,6 +1118,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         batch_size=args.batch_size,
         num_workers=args.num_workers,
         stage=args.stage,
+        slicing_factor=args.slicing_factor,
         enforce_manifest_agreement=(not args.compute_weights_from_train),
         root_dir=args.data_dir,
         seed=args.seed,
@@ -1088,6 +1128,10 @@ def main(argv: Optional[List[str]] = None) -> None:
         e2_bg_rand=bool(args.e2_bg_rand),
         e2_bg_prob=float(args.e2_bg_prob),
         e2_mask_cache_path=args.e2_mask_cache,
+        e3_tile_view=bool(args.e3_tile_view),
+        e3_min_veg_frac=float(args.e3_min_veg_frac),
+        e4_source_balanced=bool(args.e4_source_balanced),
+        return_group=bool(args.e4_groupdro),
     )
 
     # Dynamic class taxonomy from loader's dataset
@@ -1179,6 +1223,16 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     # Criterion: weighted CrossEntropy with label smoothing (LABEL_SMOOTH from configs/train_config.py)
     criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=LABEL_SMOOTH)
+    groupdro_q: Optional[torch.Tensor] = None
+    criterion_per_sample: Optional[nn.Module] = None
+    if args.e4_groupdro:
+        num_groups = max(1, int(getattr(train_loader.dataset, "num_groups", 0)))
+        groupdro_q = torch.full((num_groups,), 1.0 / float(num_groups), dtype=torch.float32, device=device)
+        criterion_per_sample = nn.CrossEntropyLoss(
+            weight=class_weights,
+            label_smoothing=LABEL_SMOOTH,
+            reduction="none",
+        )
 
     # Steps per epoch
     steps_per_epoch = len(train_loader) if args.max_steps is None else min(len(train_loader), args.max_steps)
@@ -1299,6 +1353,9 @@ def main(argv: Optional[List[str]] = None) -> None:
             global_step_start=global_step,
             base_decay=EMA_DECAY,
             stats_out=train_stats,
+            groupdro_q=groupdro_q,
+            groupdro_eta=float(args.groupdro_eta),
+            criterion_per_sample=criterion_per_sample,
         )
         global_step += len(step_losses)
 
@@ -1545,6 +1602,12 @@ def main(argv: Optional[List[str]] = None) -> None:
             'num_classes': num_classes,
             'stopped_early_time_budget': stopped_early_time_budget,
             'last_completed_epoch': last_completed_epoch,
+            'slicing_factor': int(args.slicing_factor),
+            'e3_tile_view': bool(args.e3_tile_view),
+            'e3_min_veg_frac': float(args.e3_min_veg_frac),
+            'e4_source_balanced': bool(args.e4_source_balanced),
+            'e4_groupdro': bool(args.e4_groupdro),
+            'groupdro_eta': float(args.groupdro_eta),
             'best_metrics': best_metrics,
             'history': metrics_history,
         }
