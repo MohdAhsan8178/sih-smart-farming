@@ -1279,6 +1279,14 @@ def main(argv: Optional[List[str]] = None) -> None:
             device=device,
         )
         print(f"[train_model_a] Resumed successfully. Next epoch: {start_epoch}, prior best val_macro_f1: {best_macro_f1:.4f}")
+        if args.e4_groupdro and groupdro_q is not None:
+            resume_ckpt_obj = torch.load(args.resume, map_location=device)
+            saved_q = resume_ckpt_obj.get("groupdro_q")
+            if saved_q is not None:
+                saved_q_t = torch.as_tensor(saved_q, dtype=torch.float32, device=device)
+                if saved_q_t.shape == groupdro_q.shape:
+                    groupdro_q.copy_(saved_q_t)
+                    print(f"[train_model_a] Restored groupdro_q from checkpoint: {groupdro_q.detach().cpu().tolist()}")
 
         if start_epoch > args.epochs:
             print(f"[train_model_a] Checkpoint completed epoch {start_epoch - 1} >= requested epochs {args.epochs}. Nothing to train.")
@@ -1569,6 +1577,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             'total_steps': total_steps,
             'best_macro_f1': best_macro_f1,
             'class_weights': class_weights.detach().cpu(),
+            'groupdro_q': groupdro_q.detach().cpu() if (args.e4_groupdro and groupdro_q is not None) else None,
             'wandb_run_id': active_wandb_run_id if active_wandb_run_id is not None else resume_wandb_run_id,
         }
 

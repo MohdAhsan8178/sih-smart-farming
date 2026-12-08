@@ -408,3 +408,80 @@ def test_kaggle_e4a_and_e4b_kernel_metadata_and_ast_valid() -> None:
         assert required_flag in src
         assert forbidden_flag not in src
 
+
+def test_e4b_groupdro_q_saved_and_restored_on_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    img = np.full((64, 64, 3), (35, 160, 25), dtype=np.uint8)
+    img_path = tmp_path / "leaf.png"
+    _write_rgb(img_path, img)
+
+    train_rows = (
+        [{"path": "leaf.png", "label": "rice__blast", "source_dataset": "src_a"} for _ in range(6)]
+        + [{"path": "leaf.png", "label": "sugarcane__healthy", "source_dataset": "src_b"} for _ in range(2)]
+    )
+    val_rows = [
+        {"path": "leaf.png", "label": "rice__blast", "source_dataset": "src_a"},
+        {"path": "leaf.png", "label": "sugarcane__healthy", "source_dataset": "src_b"},
+    ]
+    train_csv = tmp_path / "train.csv"
+    val_csv = tmp_path / "val.csv"
+    pd.DataFrame(train_rows).to_csv(train_csv, index=False)
+    pd.DataFrame(val_rows).to_csv(val_csv, index=False)
+
+    run_dir = tmp_path / "e4b_resume"
+    ckpt_out = run_dir / "best.pt"
+    last_ckpt = run_dir / "last.pt"
+    metrics_out = run_dir / "train_metrics.json"
+
+    common_args = [
+        "--stage", "1",
+        "--transform_preset", "baseline",
+        "--compute_weights_from_train",
+        "--e4_groupdro",
+        "--groupdro_eta", "0.5",
+        "--train_csv", str(train_csv),
+        "--val_csv", str(val_csv),
+        "--data_dir", str(tmp_path),
+        "--epochs", "2",
+        "--max_steps", "1",
+        "--batch_size", "8",
+        "--num_workers", "0",
+        "--seed", "42",
+        "--device", "cpu",
+        "--no_pretrained",
+        "--no_eval_splits",
+        "--no_wandb",
+        "--out", str(ckpt_out),
+        "--metrics_out", str(metrics_out),
+    ]
+
+    # Epoch 1: pause via deadline_epoch_ts=0
+    train_model_a.main(common_args + ["--deadline_epoch_ts", "0"])
+    ckpt1 = torch.load(last_ckpt, map_location="cpu")
+    assert "groupdro_q" in ckpt1 and ckpt1["groupdro_q"] is not None
+    q1 = ckpt1["groupdro_q"].clone()
+    assert float(q1.sum()) == pytest.approx(1.0, abs=1e-5)
+    assert not torch.allclose(q1, torch.full_like(q1, 0.5)), f"Expected non-uniform q1, got {q1.tolist()}"
+
+    # Epoch 2: resume from last.pt and verify groupdro_q at entry to train_one_epoch matches q1
+    orig_train_one_epoch = train_model_a.train_one_epoch
+    captured_q_at_entry = []
+
+    def _spy_train_one_epoch(*args, **kwargs):
+        q = kwargs.get("groupdro_q")
+        if q is not None:
+            captured_q_at_entry.append(q.detach().cpu().clone())
+        return orig_train_one_epoch(*args, **kwargs)
+
+    monkeypatch.setattr(train_model_a, "train_one_epoch", _spy_train_one_epoch)
+    train_model_a.main(common_args + ["--resume", str(last_ckpt)])
+
+    assert len(captured_q_at_entry) == 1
+    assert torch.allclose(captured_q_at_entry[0], q1, atol=1e-6), (
+        f"Restored groupdro_q {captured_q_at_entry[0].tolist()} != saved q1 {q1.tolist()}"
+    )
+    tm2 = json.loads(metrics_out.read_text(encoding="utf-8"))
+    assert tm2["last_completed_epoch"] == 2
+    assert tm2["groupdro_q_final"] is not None
+    assert sum(tm2["groupdro_q_final"].values()) == pytest.approx(1.0, abs=1e-4)
+
+

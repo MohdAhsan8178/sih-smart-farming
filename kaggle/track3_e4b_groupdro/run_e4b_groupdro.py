@@ -69,7 +69,7 @@ def main() -> None:
         "--wandb_entity", "prism-team",
         "--wandb_project", "SIH",
         "--wandb_prefix", "V4_Track3",
-        "--max_runtime_hours", "10.5",
+        "--max_runtime_hours", "4.0",
         "--pretrained",
     ]
 
