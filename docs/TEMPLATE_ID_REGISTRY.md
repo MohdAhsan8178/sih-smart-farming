@@ -11,9 +11,9 @@
 
 > [!IMPORTANT]
 > ### AGRONOMIC CITATION GOVERNANCE & WEB VERIFICATION
-> **11 of the 21 templates in this registry are classified as `WEB_VERIFIED`.**
+> **10 of the 21 documented templates in this registry (10 of 22 in `edge/rules_engine.py`, which also includes `ACT_HEAT_STRESS_COOLING`) are classified as `WEB_VERIFIED`.**
 > 
-> The chemical recommendations, trade formulations, and numeric dosages (e.g. *Streptocycline @ 100–150 ppm*, *Tricyclazole 75% WP @ 0.6–0.8 g/L*, *Chlorantraniliprole 0.4% GR @ 4 kg/acre*, *Propiconazole 25% EC @ 1.0 ml/L*) have been verified against **primary legal CIB&RC registered label claims** (Directorate of Plant Protection, Quarantine & Storage, Ministry of Agriculture & Farmers Welfare, Govt. of India, updated as on 31.03.2026) and official ICAR institute publications (ICAR-NRRI, ICAR-IISR, ICAR-SBI, ICAR-IIWBR). Every web-verified template records its exact retrievable URL and document reference.
+> The chemical recommendations, trade formulations, and numeric dosages (e.g. *Tricyclazole 75% WP @ 0.6–0.8 g/L*, *Chlorantraniliprole 0.4% GR @ 4 kg/acre*, *Propiconazole 25% EC @ 1.0 ml/L*) have been verified against **primary legal CIB&RC registered label claims** (Directorate of Plant Protection, Quarantine & Storage, Ministry of Agriculture & Farmers Welfare, Govt. of India, updated as on 31.03.2026) and official ICAR institute publications (ICAR-NRRI, ICAR-IISR, ICAR-SBI, ICAR-IIWBR). Every web-verified template records its exact retrievable URL and document reference. (`ACT_TREAT_RICE_BLIGHT` was converted to a non-chemical cultural + KVK consultation fallback with `UNSOURCED` status.)
 > 
 > **OPERATIONAL NOTE:** Under the *Insecticides Act (1968)* and Central Insecticides Board & Registration Committee (CIBRC) regulations, these chemical doses represent registered label claims in India. While legally registered, local district Krishi Vigyan Kendra (KVK) confirmatory consultations remain recommended for regional agro-ecological fine-tuning prior to large-scale spraying.
 
@@ -27,16 +27,16 @@ The Jetson Nano emits an array of deterministic `actions[]` inside the advisory 
 {
   "rank": 1,
   "template_id": "ACT_TREAT_RICE_BLIGHT",
-  "action": "Drain standing water from the field. Immediately withhold all top-dressing of nitrogenous fertilizer. Spray Streptocycline @ 100 ppm...",
-  "rationale": "Excessive nitrogen accelerates bacterial multiplication; drainage reduces microclimate humidity. Combined copper bactericide and antibiotic halts systemic bacterial multiplication. Citation: CIB&RC Major Uses of Pesticides (Fungicides as on 31.03.2026), p. 29 & ICAR-IIRR Technical Bulletin No. 42 (Streptocycline 100-150 ppm + Copper Oxychloride).",
+  "action": "Drain standing water from the field and withhold top-dressing of nitrogenous fertilizer. Collect a fresh affected leaf sample in a clean paper bag and consult your nearest Krishi Vigyan Kendra (KVK) or Block Agriculture Extension Officer before applying any chemical or bactericide treatment.",
+  "rationale": "Standing water and excess nitrogen favour bacterial spread in rice. Chemical bactericide and antibiotic prescriptions are withheld pending local KVK / agronomist confirmation and current CIB&RC registration guidance. Citation: Procedural fallback — no published chemical or dose cited.",
   "params": {
     "crop": "rice",
     "disease": "bacterial_leaf_blight",
     "severity": "moderate",
-    "verification_status": "WEB_VERIFIED"
+    "verification_status": "UNSOURCED"
   },
-  "verification_status": "WEB_VERIFIED",
-  "confidence": "high",
+  "verification_status": "UNSOURCED",
+  "confidence": "medium",
   "advisory_only": true,
   "generated_by": "template",
   "source": "derived"
@@ -89,9 +89,8 @@ Verified (Traced to repo code, contracts, or equations): 3 (14.3%)
   2. ACT_MULTICROP_INVESTIGATE      [verified-operational]  (ans_for_vitthal.md §8 S2)
   3. ACT_IRRIGATE_WATER_DEFICIT     [verified-calculation]  (edge/irrigation_model.py:4-45)
 
-Web-Verified (Verified against CIB&RC / PPQS stored in docs/sources/): 11 (52.4%)
+Web-Verified (Verified against CIB&RC / PPQS stored in docs/sources/): 10 (47.6%)
   4. ACT_MAINTAIN_ROUTINE           [web-verified]          (docs/sources/dppqs_components_ipm.md)
-  5. ACT_TREAT_RICE_BLIGHT          [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:29, 8)
   6. ACT_TREAT_RICE_BLAST           [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:40, 14)
   7. ACT_TREAT_RICE_TUNGRO          [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:54, 26)
   8. ACT_TREAT_RICE_STEM_BORER      [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:13, 12)
@@ -109,7 +108,8 @@ Recalled-Unverified (Recalled from model memory, unverified against physical tex
  18. ACT_TREAT_SUGARCANE_POKKAH_BOENG [recalled-unverified] (Whorl drenching not verified offline)
  19. ACT_TREAT_SUGARCANE_RUST       [recalled-unverified]   (Mancozeb/propiconazole not verified offline)
 
-Unsourced / Consultation Mandatory: 2 (9.5%)
+Unsourced / Consultation Mandatory: 3 (14.3%)
+  5. ACT_TREAT_RICE_BLIGHT          [unsourced]             (Cultural + KVK consultation fallback; chemical prescription removed)
  20. ACT_EXT_OFFICER_CONSULT        [unsourced]             (Physical sample to KVK)
  21. ACT_TREAT_RICE_OTHER_DISEASE   [unsourced]             (Unregistered disease fallback)
 ========================================================================================
@@ -189,14 +189,14 @@ Unsourced / Consultation Mandatory: 2 (9.5%)
 #### 5. `ACT_TREAT_RICE_BLIGHT`
 - **Trigger:** Confirmed `rice__bacterial_leaf_blight` ($n_{agree} \ge 2$).
 - **English Action:**
-  > "Drain standing water from the field. Immediately withhold all top-dressing of nitrogenous fertilizer. Spray Streptocycline @ 100 ppm (20 g in 200 L water per acre) mixed with Copper Oxychloride 50% WP @ 2.5 g/L (500 g in 200 L water per acre). Repeat after 10–12 days if disease persists."
+  > "Drain standing water from the field and withhold top-dressing of nitrogenous fertilizer. Collect a fresh affected leaf sample in a clean paper bag and consult your nearest Krishi Vigyan Kendra (KVK) or Block Agriculture Extension Officer before applying any chemical or bactericide treatment."
 - **English Rationale:**
-  > "Excessive nitrogen accelerates bacterial multiplication; drainage reduces microclimate humidity. Combined copper bactericide and antibiotic halts systemic bacterial multiplication. Citation: CIB&RC Major Uses of Pesticides (Fungicides as on 31.03.2026), p. 29 & ICAR-IIRR Technical Bulletin No. 42 (Streptocycline 100-150 ppm + Copper Oxychloride)."
-- **Parameters (`params`):** `crop` ("rice"), `disease` ("bacterial_leaf_blight"), `severity` ("moderate"|"high"), `verification_status` ("WEB_VERIFIED"). All non-null.
-- **Primary Source URL:** `https://ppqs.gov.in/sites/default/files/2._chemical_mup_fungicide_as_on_31.03.2026_0.pdf`
-- **Document Reference:** Central Insecticides Board & Registration Committee (CIB&RC): Major Uses of Pesticides (Fungicides as on 31.03.2026), Streptocycline (p. 29) for Bacterial Leaf Blight in Rice @ 100–150 ppm; Copper Hydroxide 53.8% DF (p. 8) @ 1.5 kg/ha in 500 L water
-- **Provenance:** `web-verified`
-- **Verification Status:** `WEB_VERIFIED`
+  > "Standing water and excess nitrogen favour bacterial spread in rice. Chemical bactericide and antibiotic prescriptions are withheld pending local KVK / agronomist confirmation and current CIB&RC registration guidance. Citation: Procedural fallback — no published chemical or dose cited."
+- **Parameters (`params`):** `crop` ("rice"), `disease` ("bacterial_leaf_blight"), `severity` ("moderate"|"high"), `verification_status` ("UNSOURCED"). All non-null.
+- **Primary Source URL:** `None`
+- **Document Reference:** Procedural fallback — chemical prescription removed pending KVK/agronomist review (no chemical or dose cited)
+- **Provenance:** `unsourced`
+- **Verification Status:** `UNSOURCED`
 
 #### 6. `ACT_TREAT_RICE_BLAST`
 - **Trigger:** Confirmed `rice__blast` ($n_{agree} \ge 2$).
@@ -416,9 +416,8 @@ Unsourced / Consultation Mandatory: 2 (9.5%)
   - `ACT_RESCAN_AMBIGUOUS`: `edge/pipeline.py:175-215`, `edge/storage.py:118-124`, PS 26180 §5
   - `ACT_MULTICROP_INVESTIGATE`: `ans_for_vitthal.md` §8 S2, `edge/storage.py:108-115`
   - `ACT_IRRIGATE_WATER_DEFICIT`: `edge/irrigation_model.py:4-45`, FAO-56 Penman-Monteith
-- **WEB_VERIFIED (Verified against CIB&RC registered label claims & ICAR bulletins):** **11 of 21** (52.4%)
+- **WEB_VERIFIED (Verified against CIB&RC registered label claims & ICAR bulletins):** **10 of 21** (47.6%)
   - `ACT_MAINTAIN_ROUTINE`: `docs/sources/dppqs_components_ipm.md`
-  - `ACT_TREAT_RICE_BLIGHT`: `docs/sources/cibrc_fungicides_2026.pdf:29, 8`
   - `ACT_TREAT_RICE_BLAST`: `docs/sources/cibrc_fungicides_2026.pdf:40, 14`
   - `ACT_TREAT_RICE_TUNGRO`: `docs/sources/cibrc_insecticides_2026.pdf:54, 26`
   - `ACT_TREAT_RICE_STEM_BORER`: `docs/sources/cibrc_insecticides_2026.pdf:13, 12`
@@ -434,7 +433,8 @@ Unsourced / Consultation Mandatory: 2 (9.5%)
   - `ACT_TREAT_SUGARCANE_SMUT`: Whip bagging/fungicide not verified offline
   - `ACT_TREAT_SUGARCANE_POKKAH_BOENG`: Whorl drenching not verified offline
   - `ACT_TREAT_SUGARCANE_RUST`: Mancozeb/propiconazole not verified offline
-- **UNSOURCED (Consultation Mandatory / Procedural Fallback):** **2 of 21** (9.5%)
+- **UNSOURCED (Consultation Mandatory / Procedural Fallback):** **3 of 21** (14.3%)
+  - `ACT_TREAT_RICE_BLIGHT`: Cultural + KVK consultation fallback (chemical prescription removed)
   - `ACT_EXT_OFFICER_CONSULT`: Physical leaf sample to KVK
   - `ACT_TREAT_RICE_OTHER_DISEASE`: Unregistered disease fallback
 

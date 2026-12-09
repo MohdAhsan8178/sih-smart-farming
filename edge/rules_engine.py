@@ -12,11 +12,11 @@ Contract Alignment:
     * English strings and rationales are included for direct rendering in English.
     * The mobile app uses template_id + params to render Hindi/regional languages offline.
   - Agronomic Provenance & Governance:
-    * Master Template Provenance (21 templates):
-      - 3 VERIFIED (operational consensus gating & irrigation calculation traced to repo code/specs)
-      - 11 WEB_VERIFIED (primary legal CIB&RC / PPQS registered label claims backed by files in docs/sources/)
+    * Master Template Provenance (22 templates):
+      - 4 VERIFIED (operational consensus gating & irrigation calculation traced to repo code/specs)
+      - 10 WEB_VERIFIED (primary legal CIB&RC / PPQS registered label claims backed by files in docs/sources/)
       - 5 RECALLED_UNVERIFIED (unverified against physical publications; pending blocking KVK review)
-      - 2 UNSOURCED (consultation and unregistered disease procedural fallbacks)
+      - 3 UNSOURCED (consultation and procedural fallbacks)
     * Each web-verified template records its primary source URL, exact document reference, and offline_source_file.
   - Python 3.6 Compatibility:
     * No walrus operator (:=), no f-string debugging (=), no @dataclass, no union type hints (|).
@@ -101,15 +101,15 @@ TEMPLATES: Dict[str, Dict[str, Any]] = {
     # --------------------------------------------------------------------------
     "ACT_TREAT_RICE_BLIGHT": {
         "template_id": "ACT_TREAT_RICE_BLIGHT",
-        "action": "Drain standing water from the field. Immediately withhold all top-dressing of nitrogenous fertilizer. Spray Streptocycline @ 100 ppm (20 g in 200 L water per acre) mixed with Copper Oxychloride 50% WP @ 2.5 g/L (500 g in 200 L water per acre). Repeat after 10–12 days if disease persists.",
-        "rationale": "Excessive nitrogen accelerates bacterial multiplication; drainage reduces microclimate humidity. Combined copper bactericide and antibiotic halts systemic bacterial multiplication.",
-        "citation": "CIB&RC Major Uses of Pesticides (Fungicides as on 31.03.2026), p. 29 & ICAR-IIRR Technical Bulletin No. 42 (Streptocycline 100-150 ppm + Copper Oxychloride)",
-        "provenance": "web-verified",
-        "verification_status": "WEB_VERIFIED",
-        "url": "https://ppqs.gov.in/sites/default/files/2._chemical_mup_fungicide_as_on_31.03.2026_0.pdf",
-        "document_reference": "Central Insecticides Board & Registration Committee (CIB&RC): Major Uses of Pesticides (Fungicides as on 31.03.2026), Streptocycline (p. 29) for Bacterial Leaf Blight in Rice @ 100–150 ppm; Copper Hydroxide 53.8% DF (p. 8) @ 1.5 kg/ha in 500 L water",
-        "offline_source_file": "docs/sources/cibrc_fungicides_2026.pdf",
-        "default_confidence": "high",
+        "action": "Drain standing water from the field and withhold top-dressing of nitrogenous fertilizer. Collect a fresh affected leaf sample in a clean paper bag and consult your nearest Krishi Vigyan Kendra (KVK) or Block Agriculture Extension Officer before applying any chemical or bactericide treatment.",
+        "rationale": "Standing water and excess nitrogen favour bacterial spread in rice. Chemical bactericide and antibiotic prescriptions are withheld pending local KVK / agronomist confirmation and current CIB&RC registration guidance.",
+        "citation": "Procedural fallback — no published chemical or dose cited",
+        "provenance": "unsourced",
+        "verification_status": "UNSOURCED",
+        "url": None,
+        "document_reference": "Procedural fallback — chemical prescription removed pending KVK/agronomist review (no chemical or dose cited)",
+        "offline_source_file": None,
+        "default_confidence": "medium",
         "default_rank": 1,
     },
     "ACT_TREAT_RICE_BLAST": {

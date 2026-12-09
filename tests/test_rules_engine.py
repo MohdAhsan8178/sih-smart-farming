@@ -51,9 +51,9 @@ def test_every_template_has_verifiable_citation_and_provenance():
     # Exact honest breakdown
     assert counts["verified-operational"] == 3  # RESCAN_AMBIGUOUS, RESCAN_NO_USABLE_FRAMES, MULTICROP_INVESTIGATE
     assert counts["verified-calculation"] == 1  # IRRIGATE_WATER_DEFICIT (FAO-56 in edge/irrigation_model.py)
-    assert counts["web-verified"] == 11         # 11 agronomic templates verified against CIB&RC / PPQS stored in docs/sources/
+    assert counts["web-verified"] == 10         # 10 agronomic templates verified against CIB&RC / PPQS stored in docs/sources/
     assert counts["recalled-unverified"] == 5   # 5 unverified templates (4 sugarcane + 1 rice brown spot)
-    assert counts["unsourced"] == 2             # EXT_OFFICER_CONSULT, TREAT_RICE_OTHER_DISEASE
+    assert counts["unsourced"] == 3             # EXT_OFFICER_CONSULT, TREAT_RICE_OTHER_DISEASE, TREAT_RICE_BLIGHT
 
 
 
@@ -122,8 +122,8 @@ def test_healthy_state_produces_maintain_routine():
     assert act["confidence"] == "high"
 
 
-def test_confirmed_rice_blight_produces_icar_streptocycline_action():
-    """Confirmed bacterial leaf blight emits ACT_TREAT_RICE_BLIGHT with ICAR-IIRR citation."""
+def test_confirmed_rice_blight_produces_non_chemical_kvk_action():
+    """Confirmed bacterial leaf blight emits non-chemical cultural + KVK fallback ACT_TREAT_RICE_BLIGHT."""
     actions = evaluate_rules(
         crop="rice",
         state="DISEASE",
@@ -137,10 +137,22 @@ def test_confirmed_rice_blight_produces_icar_streptocycline_action():
     assert act["template_id"] == "ACT_TREAT_RICE_BLIGHT"
     assert act["params"]["crop"] == "rice"
     assert act["params"]["disease"] == "bacterial_leaf_blight"
-    assert "Streptocycline" in act["action"]
-    assert "Copper Oxychloride" in act["action"]
-    assert "ICAR-IIRR" in act["rationale"]
+    assert "KVK" in act["action"]
+    assert "streptocycline" not in act["action"].lower()
+    assert "copper" not in act["action"].lower()
+    assert "ppm" not in act["action"].lower()
     assert act["generated_by"] == "template"
+    assert TEMPLATES["ACT_TREAT_RICE_BLIGHT"]["verification_status"] == "UNSOURCED"
+
+
+def test_no_template_prescribes_streptocycline():
+    """Guard: 'streptocycline' must not appear anywhere in TEMPLATES."""
+    for tmpl_id, defn in TEMPLATES.items():
+        for field in ("action", "rationale", "citation", "document_reference"):
+            val = defn.get(field) or ""
+            assert "streptocycline" not in val.lower(), (
+                f"Template {tmpl_id} still contains 'streptocycline' in {field}: {val}"
+            )
 
 
 def test_confirmed_sugarcane_red_rot_advises_roguing_and_rejects_foliar_spray():
@@ -307,19 +319,19 @@ def test_standing_guard_chemical_doses_never_verified_without_repo_source():
 
 
 def test_template_provenance_counts():
-    """Assert exact counts: 4 VERIFIED, 11 WEB_VERIFIED, 5 RECALLED_UNVERIFIED, 2 UNSOURCED."""
+    """Assert exact counts: 4 VERIFIED, 10 WEB_VERIFIED, 5 RECALLED_UNVERIFIED, 3 UNSOURCED."""
     counts = {"VERIFIED": 0, "WEB_VERIFIED": 0, "RECALLED_UNVERIFIED": 0, "UNSOURCED": 0}
     for defn in TEMPLATES.values():
         st = defn.get("verification_status")
         counts[st] = counts.get(st, 0) + 1
     assert counts["VERIFIED"] == 4
-    assert counts["WEB_VERIFIED"] == 11, f"Expected 11 WEB_VERIFIED, got {counts['WEB_VERIFIED']}"
+    assert counts["WEB_VERIFIED"] == 10, f"Expected 10 WEB_VERIFIED, got {counts['WEB_VERIFIED']}"
     assert counts["RECALLED_UNVERIFIED"] == 5, f"Expected 5 RECALLED_UNVERIFIED, got {counts['RECALLED_UNVERIFIED']}"
-    assert counts["UNSOURCED"] == 2
+    assert counts["UNSOURCED"] == 3
 
 
 def test_web_verified_actions_emitted_correctly():
-    """Validates that all 11 WEB_VERIFIED templates emit clean rationale, valid offline source, and correct status."""
+    """Validates that all 10 WEB_VERIFIED templates emit clean rationale, valid offline source, and correct status."""
     web_verified_count = 0
     for tmpl_id, defn in TEMPLATES.items():
         if defn.get("verification_status") == "WEB_VERIFIED":
@@ -331,7 +343,7 @@ def test_web_verified_actions_emitted_correctly():
             assert "RECALLED-UNVERIFIED" not in act["rationale"]
             assert "Citation:" in act["rationale"]
             assert act["offline_source_file"] is not None
-    assert web_verified_count == 11
+    assert web_verified_count == 10
 
 
 def test_all_template_ids_valid_format_and_no_typo_collisions():
