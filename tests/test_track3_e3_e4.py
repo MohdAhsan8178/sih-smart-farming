@@ -485,3 +485,120 @@ def test_e4b_groupdro_q_saved_and_restored_on_resume(tmp_path: Path, monkeypatch
     assert sum(tm2["groupdro_q_final"].values()) == pytest.approx(1.0, abs=1e-4)
 
 
+def test_e_combo_e1_e2_e4a_dry_run_and_kaggle_metadata(tmp_path: Path) -> None:
+    # 1. Validate staged Kaggle E_combo metadata & runner AST
+    kdir = REPO_ROOT / "kaggle" / "track3_e_combo"
+    meta_path = kdir / "kernel-metadata.json"
+    runner_path = kdir / "run_e_combo.py"
+    assert meta_path.exists()
+    assert runner_path.exists()
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["id"] == "mohdahsan8178/aegis-track-3-e-combo"
+    assert meta["code_file"] == "run_e_combo.py"
+    assert meta["enable_gpu"] is True
+    assert meta["is_private"] is True
+    assert "mohdahsan8178/sih-smart-farming-dataset" in meta["dataset_sources"]
+    assert "mohdahsan8178/aegis-track3-code" in meta["dataset_sources"]
+    assert "mohdahsan8178/aegis-track-2-build-v4-dataset" in meta["kernel_sources"]
+
+    runner_src = runner_path.read_text(encoding="utf-8")
+    ast.parse(runner_src)
+    assert "e_combo_e1_e2_e4a" in runner_src
+    assert "e1_color_illum" in runner_src
+    assert "--e2_bg_rand" in runner_src
+    assert "--e4_source_balanced" in runner_src
+
+    # 2. Synthetic 1-fold end-to-end dry run of E1 + E2 + E4a
+    v3_root = tmp_path / "v3_root"
+    additions_src = tmp_path / "additions_src"
+    v4_folds_dir = tmp_path / "v4_folds"
+    out_dir = tmp_path / "out"
+
+    img_v3 = np.full((256, 256, 3), (35, 160, 25), dtype=np.uint8)
+    img_nc = np.full((256, 256, 3), (90, 60, 40), dtype=np.uint8)
+    _write_rgb(v3_root / "images" / "v3_a.png", img_v3)
+    _write_rgb(v3_root / "images" / "v3_nc.png", img_nc)
+    _write_rgb(v3_root / "images" / "v3_nc_val.png", img_nc)
+    _write_rgb(additions_src / "add_b.png", img_v3)
+
+    v4_tar = tmp_path / "v4_additions.tar"
+    with tarfile.open(v4_tar, "w") as tf:
+        tf.add(additions_src / "add_b.png", arcname="add_b.png")
+
+    fdir = v4_folds_dir / "fold_0"
+    fdir.mkdir(parents=True, exist_ok=True)
+    # Imbalanced train: 6 rice__blast, 2 sugarcane__healthy, 2 not_crop (other 26 classes absent)
+    train_rows = (
+        [
+            {"path": "images/v3_a.png", "label": "rice__blast", "source_dataset": "src_a", "storage_root": "v3", "cluster_id": f"c{i}"}
+            for i in range(6)
+        ]
+        + [
+            {"path": "add_b.png", "label": "sugarcane__healthy", "source_dataset": "src_b", "storage_root": "v4_additions", "cluster_id": f"d{i}"}
+            for i in range(2)
+        ]
+        + [
+            {"path": "images/v3_nc.png", "label": "not_crop", "source_dataset": "not_crop", "storage_root": "v3", "cluster_id": f"n{i}"}
+            for i in range(2)
+        ]
+    )
+    val_rows = [
+        {"path": "images/v3_a.png", "label": "rice__blast", "source_dataset": "src_a", "storage_root": "v3", "cluster_id": "vc0"},
+        {"path": "add_b.png", "label": "sugarcane__healthy", "source_dataset": "src_b", "storage_root": "v4_additions", "cluster_id": "vd0"},
+        {"path": "images/v3_nc_val.png", "label": "not_crop", "source_dataset": "not_crop", "storage_root": "v3", "cluster_id": "vn0"},
+    ]
+    test_rows = [
+        {"path": "images/v3_a.png", "label": "rice__blast", "source_dataset": "src_c", "storage_root": "v3", "cluster_id": f"tc{i}"}
+        for i in range(3)
+    ] + [
+        {"path": "add_b.png", "label": "sugarcane__healthy", "source_dataset": "src_d", "storage_root": "v4_additions", "cluster_id": f"td{i}"}
+        for i in range(3)
+    ]
+    pd.DataFrame(train_rows).to_csv(fdir / "train.csv", index=False)
+    pd.DataFrame(val_rows).to_csv(fdir / "val.csv", index=False)
+    pd.DataFrame(test_rows).to_csv(fdir / "test_loso.csv", index=False)
+
+    summary = run_loso_experiment(
+        exp_id="e_combo_e1_e2_e4a",
+        transform_preset="e1_color_illum",
+        seed=42,
+        epochs=1,
+        batch_size=4,
+        num_workers=0,
+        v3_root=v3_root,
+        v4_tar=v4_tar,
+        v4_folds_dir=v4_folds_dir,
+        output_dir=out_dir,
+        max_steps=1,
+        pretrained=False,
+        device="cpu",
+        use_wandb=False,
+        e2_bg_rand=True,
+        e2_bg_prob=0.5,
+        e4_source_balanced=True,
+    )
+
+    assert summary["transform_preset"] == "e1_color_illum"
+    assert summary["e2_bg_rand"] is True
+    assert summary["e2_bg_prob"] == pytest.approx(0.5)
+    assert summary["e3_tile_view"] is False
+    assert summary["e4_source_balanced"] is True
+    assert summary["e4_groupdro"] is False
+    assert (out_dir / "e_combo_e1_e2_e4a_e2_mask_cache_stats.json").exists()
+
+    tm0 = json.loads((out_dir / "fold_0" / "train_metrics.json").read_text(encoding="utf-8"))
+    assert tm0["e3_tile_view"] is False
+    assert tm0["e4_source_balanced"] is True
+    assert tm0["e4_groupdro"] is False
+
+    ckpt0 = torch.load(out_dir / "fold_0" / "last.pt", map_location="cpu")
+    assert ckpt0["config"]["TRANSFORM_PRESET"] == "e1_color_illum"
+    cw = ckpt0["class_weights"]
+    present = {"rice__blast", "sugarcane__healthy", "not_crop"}
+    for cname, idx in IDX.items():
+        expected = 1.0 if cname in present else 0.0
+        assert float(cw[idx]) == pytest.approx(expected), f"E_combo class_weights[{cname}]={cw[idx]}, expected {expected}"
+
+
+
