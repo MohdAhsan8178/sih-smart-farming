@@ -1,0 +1,20 @@
+{
+  "id": "mohdahsan8178/aegis-track-3-v4-final-deploy",
+  "title": "AEGIS Track 3 V4 Final Deployment Train + ONNX",
+  "code_file": "run_v4_final_deploy.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "mohdahsan8178/sih-smart-farming-dataset",
+    "mohdahsan8178/aegis-track3-code"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "mohdahsan8178/aegis-track-2-build-v4-dataset"
+  ],
+  "model_sources": []
+}
