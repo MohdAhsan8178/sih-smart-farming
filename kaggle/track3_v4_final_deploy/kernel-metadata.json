@@ -1,6 +1,6 @@
 {
   "id": "mohdahsan8178/aegis-track-3-v4-final-deploy",
-  "title": "AEGIS Track 3 V4 Final Deployment Train + ONNX",
+  "title": "AEGIS Track 3 V4 Final Deploy",
   "code_file": "run_v4_final_deploy.py",
   "language": "python",
   "kernel_type": "script",

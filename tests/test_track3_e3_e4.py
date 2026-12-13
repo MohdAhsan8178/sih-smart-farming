@@ -494,7 +494,7 @@ def test_e_combo_e1_e2_e4a_dry_run_and_kaggle_metadata(tmp_path: Path) -> None:
     assert runner_path.exists()
 
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    assert meta["id"] == "mohdahsan8178/aegis-track-3-e-combo"
+    assert meta["id"] == "mohdahsan8178/aegis-track-3-e-combo-e1-e2-e4a"
     assert meta["code_file"] == "run_e_combo.py"
     assert meta["enable_gpu"] is True
     assert meta["is_private"] is True
