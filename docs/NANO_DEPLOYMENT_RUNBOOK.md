@@ -9,6 +9,20 @@
 
 ---
 
+## 0. Jetson Nano Re-Issue & V4 Promotion Checklist
+
+> [!WARNING]
+> **Hardware Status (14 Dec 2026):** The physical Jetson Nano unit has been returned until SIH shortlist. Model A **V4** ONNX (`artifacts/onnx/model_a_v4_sim.onnx`, `13,586,319` bytes, opset 13, static `[9, 224, 224, 3] -> [9, 29]`, SHA256 `ac2a3732c5d31f97b8e6f44e14deeb360df94f1fc382be5277607a8989d27b91`) is promoted and 3-way verified on Mac CPU ORT (`NOT Jetson Nano evidence`), while the physical Nano FP16 TensorRT engine (`artifacts/engines/model_a_fp16.engine`) **MUST** be rebuilt on the re-issued Nano before any V4 on-device latency or throughput claim.
+
+When the Jetson Nano is re-issued:
+1. Pull `main` (`>= 062b16b`) and copy `artifacts/onnx/model_a_v4_sim.onnx` and `artifacts/onnx/model_a_sim.onnx` to the Nano; verify SHA256 matches `ac2a3732c5d31f97b8e6f44e14deeb360df94f1fc382be5277607a8989d27b91`.
+2. Rebuild `artifacts/engines/model_a_fp16.engine` directly on the Nano using `scripts/build_trt_engine.sh` (opset 13, static `[9, 224, 224, 3]`, FP16, no `--int8`).
+3. Verify `configs/train_config.py` has `T_CAL = 0.6537` and `TAU_ENERGY = -2.9361`, and `configs/reliability.py` has V4 reliability tiers (`2 TESTED_ROBUST / 5 TESTED_WEAK / 13 TESTED_FAILED / 9 UNTESTED`; true unseen 20-class LOSO transfer is `23.07%` mean / `22.22%` worst Macro-F1 per `docs/EXPERIMENT_LOG.md` Row 11).
+4. Install and enable systemd units `aegis-gateway.service` and `aegis-maxn.service` via `sudo bash scripts/install_pod_services.sh` (`sih-*.service` and `setup_nano_services.sh` are deprecated).
+5. Run `python3 scripts/nano_smoke_test.py` plus a recorded replay and live scan benchmark on the re-issued Nano before reporting any V4 on-device latency or throughput.
+
+---
+
 ## 1. Prerequisites & Target Architecture
 
 > [!IMPORTANT]
@@ -354,11 +368,11 @@ python3 edge/pipeline.py \
   --report
 ```
 
-### 6.4 Verified Pipeline Throughput & Latency Profile
+### 6.4 Verified Pipeline Throughput & Latency Profile (Historical Model A V3 Benchmark)
 
-The Model A pipeline was benchmarked directly on the physical Jetson Nano under MAXN power mode with the FP16 TensorRT engine (`artifacts/engines/model_a_fp16.engine`).
+The historical **Model A V3** pipeline was benchmarked directly on the physical Jetson Nano under MAXN power mode with the V3 FP16 TensorRT engine (`artifacts/engines/model_a_fp16.engine`) prior to Nano return. V4 uses the identical static `[9, 224, 224, 3] -> [9, 29]` `tf_efficientnet_lite0` topology, and V4 on-device latency will be re-measured upon Nano re-issue (Section 0).
 
-#### Verified On-Device Benchmarks (Real Nano Hardware Runs):
+#### Verified On-Device Benchmarks (Historical V3 Real Nano Hardware Runs):
 - **30-Frame Validation Run:** Completed in **10.6 s** total, passing 12 scenes and classifying 108 tiles with zero queue drops.
 - **Frame Gate Balance:** Exact accounting on 30 frames: 12 passed + 18 rejected (12 `scene_not_novel` + 2 `frame_blurry` + 4 `exposure_overexposed`).
 - **Inference Latency:** Warm TensorRT inference: **~126 ms** per 9-tile scene (~14 ms/tile), with a **~5 s** one-time engine initialization at pipeline startup.
@@ -682,35 +696,24 @@ Ensure $4.7\text{ k}\Omega$ pull-up resistors to 3.3V are populated on both SDA 
 
 ## 13. Systemd Services & Collector Trigger Policy (L7.1, M3.1–M3.4)
 
-Production deployment on the Jetson Nano utilizes systemd unit files installed by `scripts/setup_nano_services.sh`:
+Production deployment on the Jetson Nano utilizes systemd unit files (`aegis-gateway.service` and `aegis-maxn.service`) installed by `scripts/install_pod_services.sh` (replacing deprecated `sih-*.service` and `setup_nano_services.sh` references).
 
 ### 13.1 Service Inventory & Trigger Hierarchy
 
 | Unit Name | Type | Purpose | Policy & Dependencies |
 | :--- | :--- | :--- | :--- |
-| `sih-gateway.service` | `simple` | Offline HTTP API Gateway (`0.0.0.0:8080`) | `After=network-online.target` |
-| `sih-pipeline.service` | `simple` | Model A Edge Video Inference Daemon | `After=sih-gateway.service`, `Requires=sih-gateway.service` |
-| `sih-collector-boot.service` | `oneshot` | Initial single sync after gateway boots | `After=sih-gateway.service`, `Requires=sih-gateway.service` |
-| `sih-collector.service`| `oneshot` | Ground Mast Pull Collector | Mutex guarded via `/usr/bin/flock -n /run/lock/sih-collector.lock` |
-| `sih-collector.timer`  | `timer` | Background collector polling (Disabled by default) | Configurable interval (min 60m), `Persistent=true`. Skips if client connected. |
+| `aegis-maxn.service` | `oneshot` | Sets `nvpmodel -m 0` and `jetson_clocks` at boot | `After=multi-user.target` |
+| `aegis-gateway.service` | `simple` | Offline HTTP API Gateway (`0.0.0.0:8080`) | `After=network-online.target` |
 
-### 13.2 Collector Trigger Hierarchy
-1. **Primary Trigger:** Farmer mobile app requests on-demand sync via `POST /api/v1/sync/trigger`.
-2. **Boot Trigger:** `sih-collector-boot.service` runs once automatically after system boot and gateway startup.
-3. **Background Periodic Timer:** `sih-collector.timer` is **DISABLED by default**. If enabled by operator, it enforces a minimum interval of 60 minutes and automatically skips execution if any mobile client is connected to `SIH-FIELD` AP (detected via `iw dev wlan0 station dump`).
-
-### 13.3 Installation & Startup
+### 13.2 Installation & Startup
 ```bash
 # Run installer as root
-sudo ./scripts/setup_nano_services.sh
+sudo bash scripts/install_pod_services.sh
 
-# Enable and start essential production services
-sudo systemctl enable --now sih-gateway.service
-sudo systemctl enable --now sih-collector-boot.service
-sudo systemctl enable sih-pipeline.service
-
-# Optional: Enable 60-min background collector timer
-sudo systemctl enable --now sih-collector.timer
+# Start and inspect production services
+sudo systemctl start aegis-maxn.service
+sudo systemctl start aegis-gateway.service
+systemctl status aegis-maxn.service aegis-gateway.service
 ```
 
 ---
@@ -743,7 +746,7 @@ sudo chmod 600 /etc/sih/cdse.json
 
 > [!NOTE]
 > **File Permissions & Service User:**  
-> Production systemd services (`sih-gateway.service`, `sih-pipeline.service`, `sih-collector.service`) run under `User=nvidia` (as specified in `scripts/setup_nano_services.sh`). Setting ownership to `nvidia:nvidia` with `chmod 600` ensures both the background services and manual execution (`python3 scripts/fetch_satellite_ndvi.py`) have read access while preventing world-readability. Alternatively, `sudo chown root:nvidia /etc/sih/cdse.json && sudo chmod 640 /etc/sih/cdse.json` may be used.
+> Production systemd service `aegis-gateway.service` (installed by `scripts/install_pod_services.sh`) runs with access to `/etc/sih/cdse.json`. Setting ownership to `nvidia:nvidia` with `chmod 600` ensures both background services and manual execution (`python3 scripts/fetch_satellite_ndvi.py`) have read access while preventing world-readability. Alternatively, `sudo chown root:nvidia /etc/sih/cdse.json && sudo chmod 640 /etc/sih/cdse.json` may be used.
 
 ### 14.3 Field Geometry Configuration
 By default, `configs/field.json` is unconfigured:
