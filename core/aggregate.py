@@ -15,12 +15,20 @@ v4 fixes (red-team round 3):
 import numpy as np
 from collections import Counter
 
+from configs.train_config import (
+    CELL_K,
+    CELL_MIN_SCORE,
+    CELL_N,
+    TAU_DISEASE,
+    TAU_MARGIN,
+)
+
 FRAME_STATES = ('DISEASE', 'HEALTHY', 'NOT_CROP', 'UNCERTAIN')
 CELL_STATES = ('DISEASE', 'HEALTHY', 'UNCERTAIN', 'NO_DATA')
 
 
 def aggregate_frame(tile_probs, healthy_cols, notcrop_col,
-                    tau_disease=0.55, tau_margin=0.10, min_tiles=2,
+                    tau_disease=TAU_DISEASE, tau_margin=TAU_MARGIN, min_tiles=2,
                     tau_healthy=0.50, notcrop_frac=0.50):
     """
     tile_probs : (n_tiles, n_classes) softmax probabilities, or None
@@ -64,7 +72,8 @@ def aggregate_frame(tile_probs, healthy_cols, notcrop_col,
     return 'UNCERTAIN', None, float(d_best.max())
 
 
-def aggregate_cell(frame_results, k=2, n=3, min_score=0.55, min_frames=2):
+def aggregate_cell(frame_results, k=CELL_K, n=CELL_N,
+                   min_score=CELL_MIN_SCORE, min_frames=2):
     """
     frame_results : list of (state, class_id, score) from aggregate_frame,
                     oldest first. Only the last `n` are considered.

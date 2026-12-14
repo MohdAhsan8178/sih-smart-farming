@@ -1405,3 +1405,58 @@ def test_prompt3_section_d_empirical_line_unconfirmed_panel_reflectances_guard()
     assert meta_ver["provisional_reflectances_used"] is False
 
 
+def test_aggregate_defaults_match_train_config():
+    """Verify core/aggregate.py defaults match calibrated constants in configs/train_config.py."""
+    import inspect
+    from core.aggregate import aggregate_frame, aggregate_cell
+    from configs.train_config import TAU_DISEASE, TAU_MARGIN, CELL_K, CELL_N, CELL_MIN_SCORE
+
+    frame_sig = inspect.signature(aggregate_frame).parameters
+    assert frame_sig["tau_disease"].default == TAU_DISEASE
+    assert frame_sig["tau_margin"].default == TAU_MARGIN
+
+    cell_sig = inspect.signature(aggregate_cell).parameters
+    assert cell_sig["k"].default == CELL_K
+    assert cell_sig["n"].default == CELL_N
+    assert cell_sig["min_score"].default == CELL_MIN_SCORE
+
+
+def test_aggregate_frame_default_disease_boundary_accepts_calibrated_floor():
+    """
+    With default kwargs, disease=0.45 and healthy=0.25 beats TAU_DISEASE (0.4) and
+    TAU_MARGIN (0.15), whereas the old stale 0.55 default would have rejected it.
+    """
+    from core.aggregate import aggregate_frame
+
+    tile_probs = np.array(
+        [
+            [0.25, 0.45, 0.20, 0.10],
+            [0.40, 0.20, 0.20, 0.20],
+        ],
+        dtype=np.float64,
+    )
+    state, cid, score = aggregate_frame(tile_probs, healthy_cols=[0], notcrop_col=3)
+    assert state == "DISEASE"
+    assert cid == 1
+    assert score == pytest.approx(0.45)
+
+
+def test_aggregate_frame_default_disease_boundary_enforces_calibrated_margin():
+    """
+    With default kwargs, disease=0.58 and healthy=0.46 beats TAU_DISEASE (0.4) but has
+    margin 0.12 < TAU_MARGIN (0.15), whereas the old stale 0.10 default would have accepted it.
+    """
+    from core.aggregate import aggregate_frame
+
+    tile_probs = np.array(
+        [
+            [0.46, 0.58, 0.00, 0.00],
+            [0.46, 0.58, 0.00, 0.00],
+        ],
+        dtype=np.float64,
+    )
+    state, _, _ = aggregate_frame(tile_probs, healthy_cols=[0], notcrop_col=3)
+    assert state != "DISEASE"
+
+
+
