@@ -9,9 +9,11 @@ using the exact spec rule:
     TESTED_FAILED : recall < 0.30
     UNTESTED      : support == 0 (no source-heldout data)
 
-Sourced from the reconciled stage1.pt EMA + eval_transform run
-(artifacts/reports/eval_crossdomain.json) that reproduced 37.40% macro-F1.
+Sourced by default from the Track 3 V4 Row 11 2-fold L2 LOSO summary
+(artifacts/audit/track3/e_combo_e1_e2_e4a/e_combo_e1_e2_e4a_loso_summary.json),
+while also supporting legacy V3 eval_crossdomain.json via --eval-json.
 """
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -22,7 +24,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from configs.classes import CLASS_NAMES
 
-EVAL_JSON = REPO_ROOT / "artifacts/reports/eval_crossdomain.json"
+EVAL_JSON = REPO_ROOT / "artifacts/audit/track3/e_combo_e1_e2_e4a/e_combo_e1_e2_e4a_loso_summary.json"
 OUTPUT_JSON = REPO_ROOT / "artifacts/reports/model_a_cross_source_reliability.json"
 
 
@@ -38,21 +40,42 @@ def assign_tier(recall, support: int) -> str:
 
 
 def main():
-    if not EVAL_JSON.exists():
-        print(f"Error: {EVAL_JSON} not found!")
+    parser = argparse.ArgumentParser(
+        description="Generate Model A cross-source reliability tiers from V4 LOSO or V3 heldout evaluation JSON."
+    )
+    parser.add_argument(
+        "--eval-json",
+        type=Path,
+        default=EVAL_JSON,
+        help="Path to LOSO summary JSON (pooled_test_loso) or legacy eval_crossdomain.json.",
+    )
+    args = parser.parse_args()
+    eval_json = args.eval_json
+
+    if not eval_json.exists():
+        print(f"Error: {eval_json} not found!")
         sys.exit(1)
 
-    with open(EVAL_JSON, "r") as f:
+    with open(eval_json, "r") as f:
         data = json.load(f)
 
-    heldout = data.get("source_heldout_evaluation", {})
-    per_class = heldout.get("per_class", {})
-    top1 = heldout.get("top1_accuracy", 0.0)
-    macro_f1 = heldout.get("macro_f1", 0.0)
-
-    print(f"Reconciled Evaluation Reference: {EVAL_JSON}")
-    print(f"Checkpoint: {heldout.get('checkpoint_path')} | Weights: {heldout.get('weights_used')}")
-    print(f"Top-1 Accuracy: {top1 * 100:.2f}% | Macro-F1: {macro_f1 * 100:.2f}%\n")
+    if "pooled_test_loso" in data:
+        pooled = data["pooled_test_loso"]
+        per_class = pooled.get("per_class", {})
+        top1 = pooled.get("top1", 0.0)
+        macro_f1 = pooled.get("macro_f1", 0.0)
+        n_rows = pooled.get("n_rows", "unknown")
+        print(f"V4 L2 LOSO Evaluation Reference: {eval_json}")
+        print(f"Experiment: {data.get('exp_id') or data.get('prefix')} | Pooled n_rows: {n_rows} | Folds: {data.get('num_folds')}")
+        print(f"Pooled Top-1 Accuracy: {top1 * 100:.2f}% | Pooled Macro-F1: {macro_f1 * 100:.2f}%\n")
+    else:
+        heldout = data.get("source_heldout_evaluation", {})
+        per_class = heldout.get("per_class", {})
+        top1 = heldout.get("top1_accuracy", 0.0)
+        macro_f1 = heldout.get("macro_f1", 0.0)
+        print(f"Reconciled Evaluation Reference: {eval_json}")
+        print(f"Checkpoint: {heldout.get('checkpoint_path')} | Weights: {heldout.get('weights_used')}")
+        print(f"Top-1 Accuracy: {top1 * 100:.2f}% | Macro-F1: {macro_f1 * 100:.2f}%\n")
 
     print("=" * 96)
     print(f"{'Class Name':<35} | {'Support':<8} | {'Precision':<10} | {'Recall':<10} | {'F1':<10} | {'Tier':<14}")
