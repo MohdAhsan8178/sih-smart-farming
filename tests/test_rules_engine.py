@@ -20,7 +20,7 @@ from edge.rules_engine import TEMPLATES, CLASS_TO_TEMPLATE, evaluate_rules
 
 
 def test_every_template_has_verifiable_citation_and_provenance():
-    """Asserts honest 3/16/0/2 provenance classification across all 21 templates."""
+    """Asserts honest 4/15/0/3 provenance classification across all 22 templates."""
     valid_provenance_tags = {
         "verified-operational",
         "verified-calculation",
@@ -51,22 +51,36 @@ def test_every_template_has_verifiable_citation_and_provenance():
     # Exact honest breakdown
     assert counts["verified-operational"] == 3  # RESCAN_AMBIGUOUS, RESCAN_NO_USABLE_FRAMES, MULTICROP_INVESTIGATE
     assert counts["verified-calculation"] == 1  # IRRIGATE_WATER_DEFICIT (FAO-56 in edge/irrigation_model.py)
-    assert counts["web-verified"] == 10         # 10 agronomic templates verified against CIB&RC / PPQS stored in docs/sources/
-    assert counts["recalled-unverified"] == 5   # 5 unverified templates (4 sugarcane + 1 rice brown spot)
+    assert counts["web-verified"] == 15         # 15 agronomic templates verified against CIB&RC / PPQS stored in docs/sources/
+    assert counts["recalled-unverified"] == 0   # All 5 previously recalled templates resolved against docs/sources/
     assert counts["unsourced"] == 3             # EXT_OFFICER_CONSULT, TREAT_RICE_OTHER_DISEASE, TREAT_RICE_BLIGHT
-
 
 
 def test_recalled_unverified_templates_emit_mandatory_warning_in_rationale():
     """Any template marked recalled-unverified must carry explicit warning in its emitted rationale."""
+    from edge.rules_engine import _build_action
+
     for tmpl_id, defn in TEMPLATES.items():
         if defn.get("provenance") == "recalled-unverified":
-            from edge.rules_engine import _build_action
             act = _build_action(defn, {})
             assert "RECALLED-UNVERIFIED" in act["rationale"], (
                 f"Template {tmpl_id} is recalled-unverified but lacks warning in rationale!"
             )
             assert "requires human agronomist verification" in act["rationale"]
+
+    # Non-vacuous check: exercise _build_action directly with a synthetic recalled-unverified template
+    synthetic_recalled = {
+        "template_id": "ACT_SYNTHETIC_RECALLED_TEST",
+        "action": "Synthetic recalled test action.",
+        "rationale": "Synthetic rationale.",
+        "citation": "Synthetic citation",
+        "provenance": "recalled-unverified",
+        "verification_status": "RECALLED_UNVERIFIED",
+    }
+    act = _build_action(synthetic_recalled, {})
+    assert act["verification_status"] == "RECALLED_UNVERIFIED"
+    assert "RECALLED-UNVERIFIED" in act["rationale"]
+    assert "requires human agronomist verification" in act["rationale"]
 
 
 def test_multicrop_degradation_produces_multicrop_investigate():
@@ -156,7 +170,7 @@ def test_no_template_prescribes_streptocycline():
 
 
 def test_confirmed_sugarcane_red_rot_advises_roguing_and_rejects_foliar_spray():
-    """Confirmed sugarcane red rot explicitly notes foliar chemical spraying is ineffective."""
+    """Confirmed sugarcane red rot follows DPPQS IPM cultural eradication without Carbendazim."""
     actions = evaluate_rules(
         crop="sugarcane",
         state="DISEASE",
@@ -165,9 +179,63 @@ def test_confirmed_sugarcane_red_rot_advises_roguing_and_rejects_foliar_spray():
     assert len(actions) >= 1
     act = actions[0]
     assert act["template_id"] == "ACT_TREAT_SUGARCANE_RED_ROT"
-    assert "INEFFECTIVE" in act["action"]
-    assert "ICAR-SBI" in act["rationale"]
+    assert "burn" in act["action"].lower()
+    assert "ratoon" in act["action"].lower()
+    assert "carbendazim" not in act["action"].lower()
+    assert "DPPQS" in act["rationale"]
+    assert "ICAR-SBI" not in act["rationale"]
+    assert act["verification_status"] == "WEB_VERIFIED"
     assert act["generated_by"] == "template"
+
+
+def test_confirmed_rice_brown_spot_uses_cibrc_registered_fungicides():
+    """ACT_TREAT_RICE_BROWN_SPOT emits WEB_VERIFIED CIB&RC fungicides without recalled chemicals."""
+    actions = evaluate_rules(
+        crop="rice",
+        state="DISEASE",
+        detections=[{"class": "rice__brown_spot", "confidence": 0.96}],
+    )
+    assert len(actions) >= 1
+    act = actions[0]
+    assert act["template_id"] == "ACT_TREAT_RICE_BROWN_SPOT"
+    assert act["verification_status"] == "WEB_VERIFIED"
+    assert "Metiram 70% WG" in act["action"]
+    assert "Hexaconazole 4% + Zineb 68% WP" in act["action"]
+    action_l = act["action"].lower()
+    assert "mancozeb" not in action_l
+    assert "carbendazim" not in action_l
+    assert "mop" not in action_l
+    assert act["offline_source_file"] == "docs/sources/cibrc_fungicides_2026.pdf"
+
+
+def test_sugarcane_diseases_web_verified_without_unverified_chemicals():
+    """All 4 audited sugarcane templates are WEB_VERIFIED DPPQS IPM without unverified chemicals."""
+    unverified_chems = ("carbendazim", "triadimefon", "propiconazole", "copper oxychloride", "mancozeb")
+    for tmpl_id in (
+        "ACT_TREAT_SUGARCANE_RED_ROT",
+        "ACT_TREAT_SUGARCANE_SMUT",
+        "ACT_TREAT_SUGARCANE_POKKAH_BOENG",
+        "ACT_TREAT_SUGARCANE_RUST",
+    ):
+        defn = TEMPLATES[tmpl_id]
+        assert defn["verification_status"] == "WEB_VERIFIED"
+        assert defn["offline_source_file"] == "docs/sources/dppqs_ipm_sugarcane.pdf"
+        action_l = defn["action"].lower()
+        for chem in unverified_chems:
+            assert chem not in action_l, f"{tmpl_id} still contains unverified chemical '{chem}'"
+
+
+def test_sugarcane_brown_spot_maps_to_ext_officer_consult():
+    """sugarcane__brown_spot is not in DPPQS Sugarcane IPM or CIB&RC and maps to ACT_EXT_OFFICER_CONSULT."""
+    actions = evaluate_rules(
+        crop="sugarcane",
+        state="DISEASE",
+        detections=[{"class": "sugarcane__brown_spot", "confidence": 0.95}],
+    )
+    assert len(actions) >= 1
+    act = actions[0]
+    assert act["template_id"] == "ACT_EXT_OFFICER_CONSULT"
+    assert act["verification_status"] == "UNSOURCED"
 
 
 def test_confirmed_wheat_yellow_rust_produces_propiconazole_action():
@@ -268,11 +336,12 @@ def test_standing_guard_chemical_doses_never_verified_without_repo_source():
 
     # Chemical indicator tokens: units of concentration, formulation types, or agrochemicals
     chem_indicators = [
-        r"\bg/L\b", r"\bml/L\b", r"\bppm\b", r"\bWP\b", r"\bEC\b", r"\bSC\b", r"\bSG\b", r"\bGR\b", r"\bSP\b",
+        r"\bg/L\b", r"\bml/L\b", r"\bppm\b", r"\bWP\b", r"\bEC\b", r"\bSC\b", r"\bSG\b", r"\bGR\b", r"\bSP\b", r"\bWG\b",
         r"\bStreptocycline\b", r"\bCopper Oxychloride\b", r"\bTricyclazole\b", r"\bIsoprothiolane\b",
         r"\bMancozeb\b", r"\bCarbendazim\b", r"\bThiamethoxam\b", r"\bDinotefuran\b",
         r"\bChlorantraniliprole\b", r"\bCartap\b", r"\bFlubendiamide\b", r"\bChlorpyriphos\b",
-        r"\bQuinalphos\b", r"\bTriadimefon\b", r"\bPropiconazole\b", r"\bTebuconazole\b"
+        r"\bQuinalphos\b", r"\bTriadimefon\b", r"\bPropiconazole\b", r"\bTebuconazole\b",
+        r"\bMetiram\b", r"\bHexaconazole\b", r"\bZineb\b", r"\bAzoxystrobin\b", r"\bDifenoconazole\b",
     ]
     pattern = re.compile("|".join(chem_indicators), re.IGNORECASE)
 
@@ -319,19 +388,19 @@ def test_standing_guard_chemical_doses_never_verified_without_repo_source():
 
 
 def test_template_provenance_counts():
-    """Assert exact counts: 4 VERIFIED, 10 WEB_VERIFIED, 5 RECALLED_UNVERIFIED, 3 UNSOURCED."""
+    """Assert exact counts: 4 VERIFIED, 15 WEB_VERIFIED, 0 RECALLED_UNVERIFIED, 3 UNSOURCED."""
     counts = {"VERIFIED": 0, "WEB_VERIFIED": 0, "RECALLED_UNVERIFIED": 0, "UNSOURCED": 0}
     for defn in TEMPLATES.values():
         st = defn.get("verification_status")
         counts[st] = counts.get(st, 0) + 1
     assert counts["VERIFIED"] == 4
-    assert counts["WEB_VERIFIED"] == 10, f"Expected 10 WEB_VERIFIED, got {counts['WEB_VERIFIED']}"
-    assert counts["RECALLED_UNVERIFIED"] == 5, f"Expected 5 RECALLED_UNVERIFIED, got {counts['RECALLED_UNVERIFIED']}"
+    assert counts["WEB_VERIFIED"] == 15, f"Expected 15 WEB_VERIFIED, got {counts['WEB_VERIFIED']}"
+    assert counts["RECALLED_UNVERIFIED"] == 0, f"Expected 0 RECALLED_UNVERIFIED, got {counts['RECALLED_UNVERIFIED']}"
     assert counts["UNSOURCED"] == 3
 
 
 def test_web_verified_actions_emitted_correctly():
-    """Validates that all 10 WEB_VERIFIED templates emit clean rationale, valid offline source, and correct status."""
+    """Validates that all 15 WEB_VERIFIED templates emit clean rationale, valid offline source, and correct status."""
     web_verified_count = 0
     for tmpl_id, defn in TEMPLATES.items():
         if defn.get("verification_status") == "WEB_VERIFIED":
@@ -343,7 +412,7 @@ def test_web_verified_actions_emitted_correctly():
             assert "RECALLED-UNVERIFIED" not in act["rationale"]
             assert "Citation:" in act["rationale"]
             assert act["offline_source_file"] is not None
-    assert web_verified_count == 10
+    assert web_verified_count == 15
 
 
 def test_all_template_ids_valid_format_and_no_typo_collisions():

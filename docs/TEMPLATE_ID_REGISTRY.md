@@ -11,7 +11,7 @@
 
 > [!IMPORTANT]
 > ### AGRONOMIC CITATION GOVERNANCE & WEB VERIFICATION
-> **10 of the 21 documented templates in this registry (10 of 22 in `edge/rules_engine.py`, which also includes `ACT_HEAT_STRESS_COOLING`) are classified as `WEB_VERIFIED`.**
+> **15 of the 21 documented templates in this registry (15 of 22 in `edge/rules_engine.py`, which also includes `ACT_HEAT_STRESS_COOLING`, bringing the full breakdown to `4 VERIFIED / 15 WEB_VERIFIED / 0 RECALLED_UNVERIFIED / 3 UNSOURCED`) are classified as `WEB_VERIFIED`.**
 > 
 > The chemical recommendations, trade formulations, and numeric dosages (e.g. *Tricyclazole 75% WP @ 0.6–0.8 g/L*, *Chlorantraniliprole 0.4% GR @ 4 kg/acre*, *Propiconazole 25% EC @ 1.0 ml/L*) have been verified against **primary legal CIB&RC registered label claims** (Directorate of Plant Protection, Quarantine & Storage, Ministry of Agriculture & Farmers Welfare, Govt. of India, updated as on 31.03.2026) and official ICAR institute publications (ICAR-NRRI, ICAR-IISR, ICAR-SBI, ICAR-IIWBR). Every web-verified template records its exact retrievable URL and document reference. (`ACT_TREAT_RICE_BLIGHT` was converted to a non-chemical cultural + KVK consultation fallback with `UNSOURCED` status.)
 > 
@@ -89,24 +89,25 @@ Verified (Traced to repo code, contracts, or equations): 3 (14.3%)
   2. ACT_MULTICROP_INVESTIGATE      [verified-operational]  (ans_for_vitthal.md §8 S2)
   3. ACT_IRRIGATE_WATER_DEFICIT     [verified-calculation]  (edge/irrigation_model.py:4-45)
 
-Web-Verified (Verified against CIB&RC / PPQS stored in docs/sources/): 10 (47.6%)
+Web-Verified (Verified against CIB&RC / PPQS stored in docs/sources/): 15 (71.4%)
   4. ACT_MAINTAIN_ROUTINE           [web-verified]          (docs/sources/dppqs_components_ipm.md)
   6. ACT_TREAT_RICE_BLAST           [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:40, 14)
-  7. ACT_TREAT_RICE_TUNGRO          [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:54, 26)
-  8. ACT_TREAT_RICE_STEM_BORER      [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:13, 12)
-  9. ACT_TREAT_RICE_LEAF_ROLLER     [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:33, 12)
- 10. ACT_TREAT_RICE_HISPA           [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:17, 46)
- 11. ACT_TREAT_SUGARCANE_VIRAL_ABIOTIC [web-verified]       (docs/sources/dppqs_ipm_sugarcane.pdf:29, 32)
- 12. ACT_TREAT_WHEAT_YELLOW_RUST    [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:24, 37)
- 13. ACT_TREAT_WHEAT_BROWN_RUST     [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:24, 18)
- 14. ACT_TREAT_WHEAT_POWDERY_MILDEW [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:35, 40)
+  7. ACT_TREAT_RICE_BROWN_SPOT      [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:20, 62; dppqs_ipm_rice.pdf:18)
+  8. ACT_TREAT_RICE_TUNGRO          [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:54, 26)
+  9. ACT_TREAT_RICE_STEM_BORER      [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:13, 12)
+ 10. ACT_TREAT_RICE_LEAF_ROLLER     [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:33, 12)
+ 11. ACT_TREAT_RICE_HISPA           [web-verified]          (docs/sources/cibrc_insecticides_2026.pdf:17, 46)
+ 13. ACT_TREAT_SUGARCANE_RED_ROT    [web-verified]          (docs/sources/dppqs_ipm_sugarcane.pdf:29, 46)
+ 14. ACT_TREAT_SUGARCANE_SMUT       [web-verified]          (docs/sources/dppqs_ipm_sugarcane.pdf:29, 47)
+ 15. ACT_TREAT_SUGARCANE_POKKAH_BOENG [web-verified]        (docs/sources/dppqs_ipm_sugarcane.pdf:29, 49)
+ 16. ACT_TREAT_SUGARCANE_RUST       [web-verified]          (docs/sources/dppqs_ipm_sugarcane.pdf:29, 50)
+ 17. ACT_TREAT_SUGARCANE_VIRAL_ABIOTIC [web-verified]       (docs/sources/dppqs_ipm_sugarcane.pdf:29, 32)
+ 18. ACT_TREAT_WHEAT_YELLOW_RUST    [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:24, 37)
+ 19. ACT_TREAT_WHEAT_BROWN_RUST     [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:24, 18)
+ 20. ACT_TREAT_WHEAT_POWDERY_MILDEW [web-verified]          (docs/sources/cibrc_fungicides_2026.pdf:35, 40)
 
-Recalled-Unverified (Recalled from model memory, unverified against physical text): 5 (23.8%)
- 15. ACT_TREAT_RICE_BROWN_SPOT      [recalled-unverified]   (Foliar dose not verified against opened doc)
- 16. ACT_TREAT_SUGARCANE_RED_ROT    [recalled-unverified]   (Clump roguing protocol not verified offline)
- 17. ACT_TREAT_SUGARCANE_SMUT       [recalled-unverified]   (Whip bagging/fungicide not verified offline)
- 18. ACT_TREAT_SUGARCANE_POKKAH_BOENG [recalled-unverified] (Whorl drenching not verified offline)
- 19. ACT_TREAT_SUGARCANE_RUST       [recalled-unverified]   (Mancozeb/propiconazole not verified offline)
+Recalled-Unverified (Recalled from model memory, unverified against physical text): 0 (0.0%)
+  (All 5 previously recalled templates resolved against docs/sources/.)
 
 Unsourced / Consultation Mandatory: 3 (14.3%)
   5. ACT_TREAT_RICE_BLIGHT          [unsourced]             (Cultural + KVK consultation fallback; chemical prescription removed)
@@ -213,14 +214,14 @@ Unsourced / Consultation Mandatory: 3 (14.3%)
 #### 7. `ACT_TREAT_RICE_BROWN_SPOT`
 - **Trigger:** Confirmed `rice__brown_spot` ($n_{agree} \ge 2$).
 - **English Action:**
-  > "Apply foliar spray of Mancozeb 75% WP @ 2.5–3.0 g/L (500–600 g in 200 L water per acre) or combi-fungicide Mancozeb 63% + Carbendazim 12% WP @ 2.5 g/L. Supplement with top-dressing of Muriate of Potash (MOP) @ 10 kg/acre if soil potassium is deficient."
+  > "When brown spot exceeds 2–3 spots/leaf and 2–3 infected plants/m², apply foliar spray of Metiram 70% WG @ 1500–2000 g/ha in 500 L water (3.0–4.0 g/L; waiting period 51 days) or Hexaconazole 4% + Zineb 68% WP @ 1000–1250 g/ha in 500 L water (2.0–2.5 g/L; waiting period 34 days). Confirm local variety compatibility with your nearest KVK before spraying."
 - **English Rationale:**
-  > "Brown spot is aggravated by nutritional stress (specifically potassium and silicon deficiency) in light or drought-prone soils. Citation: Recalled from memory — ICAR-NRRI Cuttack advisory; document unverified offline."
-- **Parameters (`params`):** `crop` ("rice"), `disease` ("brown_spot"), `severity` ("moderate"), `verification_status` ("RECALLED_UNVERIFIED"). All non-null.
-- **Primary Source URL:** `None` (unverified offline)
-- **Document Reference:** Unverified offline against primary document; CIB&RC registers Carbendazim+Mancozeb for dry seed treatment only (p. 54). Mandatory KVK verification required before commercial foliar spraying.
-- **Provenance:** `recalled-unverified`
-- **Verification Status:** `RECALLED_UNVERIFIED`
+  > "CIB&RC-registered foliar fungicides for paddy brown spot (Helminthosporium oryzae) applied once the DPPQS economic threshold (2–3 spots/leaf and 2–3 infected plants/m²) is crossed; observe the registered pre-harvest waiting periods (51 days for Metiram 70% WG; 34 days for Hexaconazole 4% + Zineb 68% WP). Citation: CIB&RC Major Uses of Pesticides (Fungicides as on 31.03.2026), p. 20 (Metiram 70% WG) & p. 62 (Hexaconazole 4% + Zineb 68% WP); DPPQS AESA IPM Package for Rice, p. 18 (ETL)."
+- **Parameters (`params`):** `crop` ("rice"), `disease` ("brown_spot"), `severity` ("moderate"), `verification_status` ("WEB_VERIFIED"). All non-null.
+- **Primary Source URL:** `https://ppqs.gov.in/sites/default/files/2._chemical_mup_fungicide_as_on_31.03.2026_0.pdf`
+- **Document Reference:** CIB&RC Major Uses of Pesticides (Fungicides as on 31.03.2026): Metiram 70% WG (p. 20, Rice/Paddy Blast & Brown spot @ 1500–2000 g/ha in 500 L water, waiting period 51 days) and Hexaconazole 4% + Zineb 68% WP (p. 62, Paddy Brown Spot @ 1000–1250 g/ha in 500 L water, waiting period 34 days); DPPQS AESA IPM Rice (p. 18, Brown spot ETL: 2–3 spots/leaf & 2–3 infected plants/m2). Stored in `docs/sources/cibrc_fungicides_2026.pdf`.
+- **Provenance:** `web-verified`
+- **Verification Status:** `WEB_VERIFIED`
 
 
 #### 8. `ACT_TREAT_RICE_TUNGRO`
@@ -282,55 +283,55 @@ Unsourced / Consultation Mandatory: 3 (14.3%)
 
 ---
 
-### Category C: Sugarcane Disease Interventions (Unverified Offline Primary Sources)
+### Category C: Sugarcane Disease Interventions (DPPQS / NIPHM AESA IPM Package)
 
 #### 13. `ACT_TREAT_SUGARCANE_RED_ROT`
 - **Trigger:** Confirmed `sugarcane__red_rot` ($n_{agree} \ge 2$).
 - **English Action:**
-  > "Foliar chemical spraying on standing infected crop is INEFFECTIVE. Immediately uproot and burn wilted clumps along with entire root mass. Disinfect the planting spot with Carbendazim 0.1% (1 g/L). Do NOT take a ratoon crop from this infected field. Plant certified disease-free setts in next cycle."
+  > "Do not apply unverified foliar chemical sprays on standing infected cane; DPPQS IPM prescribes cultural control. Remove affected clumps along with the entire root system and burn. Bund the affected field to prevent rain or floodwater flowing into healthy fields. Do NOT ratoon the diseased crop; harvest early and follow crop rotation. For the next planting, discard any sett showing reddening at cut ends or nodes and plant resistant varieties using healthy setts from moist hot air treatment (54°C for 2.5 h at 99% humidity)."
 - **English Rationale:**
-  > "Colletotrichum falcatum is an internal vascular pathogen colonizing the nodal and internodal pith; surface foliar fungicides cannot penetrate vascular bundles once internal red lesions and white cross-bands develop. Citation: Recalled from memory — ICAR-SBI Publication 214 unverified against physical text."
-- **Parameters (`params`):** `crop` ("sugarcane"), `disease` ("red_rot"), `verification_status` ("RECALLED_UNVERIFIED"). All non-null.
-- **Primary Source URL:** `None` (unverified offline)
-- **Document Reference:** Unverified offline; primary ICAR-IISR/SBI IDM manual was not opened offline. Mandatory KVK verification required.
-- **Provenance:** `recalled-unverified`
-- **Verification Status:** `RECALLED_UNVERIFIED`
+  > "Colletotrichum falcatum causes internal stalk discolouration and hollowing; DPPQS/NIPHM AESA IPM for Sugarcane prescribes cultural eradication, water bunding, no ratooning, and heat-treated disease-free setts rather than curative foliar spraying. Consult nearest KVK/SAU/ICAR institute for local resistant varieties. Citation: DPPQS & NIPHM AESA based IPM Package for Sugarcane, PDF p. 29 (doc p. 21) & p. 46."
+- **Parameters (`params`):** `crop` ("sugarcane"), `disease` ("red_rot"), `verification_status` ("WEB_VERIFIED"). All non-null.
+- **Primary Source URL:** `https://ppqs.gov.in/sites/default/files/sugarcane.pdf`
+- **Document Reference:** NIPHM & DPPQS, AESA based IPM Package for Sugarcane, PDF p. 29 (doc p. 21: Cultural control for Red rot — discard reddened setts, moist hot air sett treatment 54°C 2.5 h 99% RH, uproot and burn clumps with root system, field bunding, avoid ratooning, early harvest, crop rotation) & p. 24 (KVK/SAU/ICAR consultation) & p. 46 (Red rot symptoms). Stored in `docs/sources/dppqs_ipm_sugarcane.pdf`.
+- **Provenance:** `web-verified`
+- **Verification Status:** `WEB_VERIFIED`
 
 #### 14. `ACT_TREAT_SUGARCANE_SMUT`
 - **Trigger:** Confirmed `sugarcane__smut` ($n_{agree} \ge 2$).
 - **English Action:**
-  > "Carefully envelope the characteristic black whip structure in a polythene bag, cut at the base, and burn outside the field to prevent teliospore dissemination. Spray Triadimefon 25% WP @ 1.0 g/L (200 g in 200 L water per acre) or Propiconazole 25% EC @ 1.0 ml/L to protect adjacent uninfected canes."
+  > "Remove affected clumps along with the entire root system and burn. Do NOT ratoon the diseased crop; harvest early and follow crop rotation. For the next cycle, use resistant or moderately resistant varieties and plant healthy setts from seed cane raised with moist hot air treatment (54°C for 2.5 h at 99% humidity). Consult your nearest KVK or SAU before any chemical fungicide intervention."
 - **English Rationale:**
-  > "Smut whips release billions of wind-dispersed teliospores. Enclosing in polythene before excision prevents massive spore showers onto neighboring clumps. Citation: Recalled from memory — ICAR-IISR Bulletin 49 unverified against physical text."
-- **Parameters (`params`):** `crop` ("sugarcane"), `disease` ("smut"), `verification_status` ("RECALLED_UNVERIFIED"). All non-null.
-- **Primary Source URL:** `None` (unverified offline)
-- **Document Reference:** Unverified offline; TNAU disease URLs returned 404; ICAR-IISR Bulletin 49 unverified against physical text. Mandatory KVK verification required.
-- **Provenance:** `recalled-unverified`
-- **Verification Status:** `RECALLED_UNVERIFIED`
+  > "Sugarcane smut (Ustilago scitaminea) spreads via wind- and water-borne teliospores from the black whip. DPPQS/NIPHM AESA IPM prescribes cultural eradication and healthy heat-treated setts; the only CIB&RC-listed sugarcane fungicide (Azoxystrobin 18.2% + Difenoconazole 11.4% SC, p. 45) carries a 265-day waiting period, restricting any chemical use to early stages under KVK guidance. Citation: DPPQS & NIPHM AESA based IPM Package for Sugarcane, PDF p. 29 (doc p. 21) & p. 47."
+- **Parameters (`params`):** `crop` ("sugarcane"), `disease` ("smut"), `verification_status` ("WEB_VERIFIED"). All non-null.
+- **Primary Source URL:** `https://ppqs.gov.in/sites/default/files/sugarcane.pdf`
+- **Document Reference:** NIPHM & DPPQS, AESA based IPM Package for Sugarcane, PDF p. 29 (doc p. 21: Cultural control for Smut — resistant varieties, moist hot air treated healthy setts 54°C 2.5 h 99% RH, remove affected clump with root system and burn, avoid ratooning, early harvest, crop rotation) & p. 47 (Smut symptoms and teliospore spread). Stored in `docs/sources/dppqs_ipm_sugarcane.pdf`.
+- **Provenance:** `web-verified`
+- **Verification Status:** `WEB_VERIFIED`
 
 #### 15. `ACT_TREAT_SUGARCANE_POKKAH_BOENG`
-- **Trigger:** Confirmed `sugarcane__pokkah_boeng` or `sugarcane__brown_spot`.
+- **Trigger:** Confirmed `sugarcane__pokkah_boeng` ($n_{agree} \ge 2$). (`sugarcane__brown_spot` is not covered in DPPQS Sugarcane IPM or CIB&RC 31.03.2026 and maps to `ACT_EXT_OFFICER_CONSULT`.)
 - **English Action:**
-  > "Apply foliar spray of Copper Oxychloride 50% WP @ 2.5 g/L (500 g in 200 L water per acre) or Carbendazim 50% WP @ 1.0 g/L (200 g in 200 L water per acre) directed into the central leaf whorl. Repeat after 15 days if top rot symptoms persist."
+  > "Remove affected clumps along with the root system and burn. Do NOT ratoon a severely diseased crop; follow crop rotation and plant resistant or moderately resistant varieties using healthy setts from moist hot air treatment (54°C for 2.5 h at 99% humidity). Do not apply unverified chemical whorl drenches; consult your nearest KVK or Block Agriculture Extension Officer."
 - **English Rationale:**
-  > "Air-borne conidia infect young spindle leaves during monsoon humidity. Direct whorl drenching halts progression from chlorotic wrinkle phase into top rot and knife-cut phases. Citation: Recalled from memory — ICAR-SBI Advisory unverified against physical text."
-- **Parameters (`params`):** `crop` ("sugarcane"), `disease` ("pokkah_boeng"), `verification_status` ("RECALLED_UNVERIFIED"). All non-null.
-- **Primary Source URL:** `None` (unverified offline)
-- **Document Reference:** Unverified offline; ICAR-SBI/IISR extension advisory note was not opened offline. Mandatory KVK verification required.
-- **Provenance:** `recalled-unverified`
-- **Verification Status:** `RECALLED_UNVERIFIED`
+  > "DPPQS/NIPHM AESA IPM Package for Sugarcane prescribes cultural management for Pokkah boeng (Fusarium moniliforme), and no CIB&RC-registered fungicide label claim exists for Pokkah boeng in the 31.03.2026 national fungicides registry. Citation: DPPQS & NIPHM AESA based IPM Package for Sugarcane, PDF p. 29 (doc p. 21) & p. 49."
+- **Parameters (`params`):** `crop` ("sugarcane"), `disease` ("pokkah_boeng"), `verification_status` ("WEB_VERIFIED"). All non-null.
+- **Primary Source URL:** `https://ppqs.gov.in/sites/default/files/sugarcane.pdf`
+- **Document Reference:** NIPHM & DPPQS, AESA based IPM Package for Sugarcane, PDF p. 29 (doc p. 21: Cultural control for Pokkahboeng — resistant varieties, moist hot air treated healthy setts 54°C 2.5 h 99% RH, remove affected clump with root system and burn, avoid ratooning, crop rotation) & p. 49 (Pokkahboeng chlorotic and top-rot symptoms). Stored in `docs/sources/dppqs_ipm_sugarcane.pdf`.
+- **Provenance:** `web-verified`
+- **Verification Status:** `WEB_VERIFIED`
 
 #### 16. `ACT_TREAT_SUGARCANE_RUST`
 - **Trigger:** Confirmed `sugarcane__rust` ($n_{agree} \ge 2$).
 - **English Action:**
-  > "Spray Mancozeb 75% WP @ 2.0 g/L (400 g in 200 L water per acre) or Propiconazole 25% EC @ 1.0 ml/L (200 ml in 200 L water per acre) upon emergence of orange-brown elongated pustules on lower leaf surfaces."
+  > "Plant resistant or moderately resistant varieties and healthy setts from moist hot air treatment (54°C for 2.5 h at 99% humidity). Remove severely affected clumps along with the root system and burn, avoid ratooning the diseased crop, harvest early, and practice crop rotation. Consult your nearest KVK or SAU before applying any chemical fungicide."
 - **English Rationale:**
-  > "Ergosterol biosynthesis inhibitor halts urediniospore germination and pustule expansion during periods of high relative humidity (>80%). Citation: Recalled from memory — ICAR-IISR pp. 31–33 unverified against physical text."
-- **Parameters (`params`):** `crop` ("sugarcane"), `disease` ("rust"), `verification_status` ("RECALLED_UNVERIFIED"). All non-null.
-- **Primary Source URL:** `None` (unverified offline)
-- **Document Reference:** Unverified offline; Mancozeb/Propiconazole prescription unverified against primary document. Mandatory KVK verification required.
-- **Provenance:** `recalled-unverified`
-- **Verification Status:** `RECALLED_UNVERIFIED`
+  > "Sugarcane rust (Puccinia melanocephala) spreads via wind- and rain-splash urediospores under high humidity. DPPQS/NIPHM AESA IPM prescribes cultural control; the only CIB&RC-listed sugarcane fungicide (Azoxystrobin 18.2% + Difenoconazole 11.4% SC, p. 45) carries a 265-day pre-harvest waiting period, so any chemical use requires early-stage KVK confirmation. Citation: DPPQS & NIPHM AESA based IPM Package for Sugarcane, PDF p. 29 (doc p. 21) & p. 50."
+- **Parameters (`params`):** `crop` ("sugarcane"), `disease` ("rust"), `verification_status` ("WEB_VERIFIED"). All non-null.
+- **Primary Source URL:** `https://ppqs.gov.in/sites/default/files/sugarcane.pdf`
+- **Document Reference:** NIPHM & DPPQS, AESA based IPM Package for Sugarcane, PDF p. 29 (doc p. 21: Cultural control for Rust — resistant varieties, moist hot air treated healthy setts 54°C 2.5 h 99% RH, remove affected clump with root system and burn, avoid ratooning, early harvest, crop rotation) & p. 50 (Rust symptoms and urediospore spread). Stored in `docs/sources/dppqs_ipm_sugarcane.pdf`.
+- **Provenance:** `web-verified`
+- **Verification Status:** `WEB_VERIFIED`
 
 #### 17. `ACT_TREAT_SUGARCANE_VIRAL_ABIOTIC`
 - **Trigger:** Confirmed `sugarcane__mosaic`, `sugarcane__yellow_leaf`, `sugarcane__grassy_shoot`, or `sugarcane__banded_chlorosis`.
@@ -416,23 +417,23 @@ Unsourced / Consultation Mandatory: 3 (14.3%)
   - `ACT_RESCAN_AMBIGUOUS`: `edge/pipeline.py:175-215`, `edge/storage.py:118-124`, PS 26180 §5
   - `ACT_MULTICROP_INVESTIGATE`: `ans_for_vitthal.md` §8 S2, `edge/storage.py:108-115`
   - `ACT_IRRIGATE_WATER_DEFICIT`: `edge/irrigation_model.py:4-45`, FAO-56 Penman-Monteith
-- **WEB_VERIFIED (Verified against CIB&RC registered label claims & ICAR bulletins):** **10 of 21** (47.6%)
+- **WEB_VERIFIED (Verified against CIB&RC registered label claims & DPPQS/ICAR bulletins):** **15 of 21** (71.4%; `15 of 22` in `edge/rules_engine.py`, which also includes `ACT_HEAT_STRESS_COOLING` -> `4 VERIFIED / 15 WEB_VERIFIED / 0 RECALLED_UNVERIFIED / 3 UNSOURCED`)
   - `ACT_MAINTAIN_ROUTINE`: `docs/sources/dppqs_components_ipm.md`
   - `ACT_TREAT_RICE_BLAST`: `docs/sources/cibrc_fungicides_2026.pdf:40, 14`
+  - `ACT_TREAT_RICE_BROWN_SPOT`: `docs/sources/cibrc_fungicides_2026.pdf:20, 62`; `docs/sources/dppqs_ipm_rice.pdf:18`
   - `ACT_TREAT_RICE_TUNGRO`: `docs/sources/cibrc_insecticides_2026.pdf:54, 26`
   - `ACT_TREAT_RICE_STEM_BORER`: `docs/sources/cibrc_insecticides_2026.pdf:13, 12`
   - `ACT_TREAT_RICE_LEAF_ROLLER`: `docs/sources/cibrc_insecticides_2026.pdf:33, 12`
   - `ACT_TREAT_RICE_HISPA`: `docs/sources/cibrc_insecticides_2026.pdf:17, 46`
+  - `ACT_TREAT_SUGARCANE_RED_ROT`: `docs/sources/dppqs_ipm_sugarcane.pdf:29, 46`
+  - `ACT_TREAT_SUGARCANE_SMUT`: `docs/sources/dppqs_ipm_sugarcane.pdf:29, 47`
+  - `ACT_TREAT_SUGARCANE_POKKAH_BOENG`: `docs/sources/dppqs_ipm_sugarcane.pdf:29, 49`
+  - `ACT_TREAT_SUGARCANE_RUST`: `docs/sources/dppqs_ipm_sugarcane.pdf:29, 50`
   - `ACT_TREAT_SUGARCANE_VIRAL_ABIOTIC`: `docs/sources/dppqs_ipm_sugarcane.pdf:29, 32`
   - `ACT_TREAT_WHEAT_YELLOW_RUST`: `docs/sources/cibrc_fungicides_2026.pdf:24, 37`
   - `ACT_TREAT_WHEAT_BROWN_RUST`: `docs/sources/cibrc_fungicides_2026.pdf:24, 18`
   - `ACT_TREAT_WHEAT_POWDERY_MILDEW`: `docs/sources/cibrc_fungicides_2026.pdf:35, 40`
-- **RECALLED_UNVERIFIED (Unverified against physical documents):** **5 of 21** (23.8%)
-  - `ACT_TREAT_RICE_BROWN_SPOT`: Foliar dose not verified in national package
-  - `ACT_TREAT_SUGARCANE_RED_ROT`: Clump roguing protocol not verified offline
-  - `ACT_TREAT_SUGARCANE_SMUT`: Whip bagging/fungicide not verified offline
-  - `ACT_TREAT_SUGARCANE_POKKAH_BOENG`: Whorl drenching not verified offline
-  - `ACT_TREAT_SUGARCANE_RUST`: Mancozeb/propiconazole not verified offline
+- **RECALLED_UNVERIFIED (Unverified against physical documents):** **0 of 21** (0.0%; all 5 previously recalled templates resolved against `docs/sources/`)
 - **UNSOURCED (Consultation Mandatory / Procedural Fallback):** **3 of 21** (14.3%)
   - `ACT_TREAT_RICE_BLIGHT`: Cultural + KVK consultation fallback (chemical prescription removed)
   - `ACT_EXT_OFFICER_CONSULT`: Physical leaf sample to KVK
