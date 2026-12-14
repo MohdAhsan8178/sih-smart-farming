@@ -2443,7 +2443,8 @@ def test_step17_simplified_onnx_passes_checks():
     from configs.classes import NUM_CLASSES
 
     sim_onnx = ROOT / "artifacts" / "onnx" / "model_a_sim.onnx"
-    ckpt_path = ROOT / "artifacts" / "checkpoints" / "v3" / "stage1.pt"
+    v4_ckpt = ROOT / "artifacts" / "audit" / "track3" / "v4_final_deploy" / "ckpt" / "best.pt"
+    ckpt_path = v4_ckpt if v4_ckpt.exists() else (ROOT / "artifacts" / "checkpoints" / "v3" / "stage1.pt")
     assert sim_onnx.exists() and ckpt_path.exists()
 
     backbone = build_model(num_classes=NUM_CLASSES, pretrained=False)

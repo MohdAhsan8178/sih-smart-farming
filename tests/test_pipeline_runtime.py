@@ -276,7 +276,7 @@ def test_g5_2_temperature_and_energy_single_application():
 def test_l2_2_energy_temperature_invariance_and_tau_energy_rejection():
     """
     L2.2: Verify decide() on 50 validation logits rejects exactly the samples where
-    open_set_energy(z, CROP_COLS, T=1.0) > TAU_ENERGY (-2.7957), independent of T_cal.
+    open_set_energy(z, CROP_COLS, T=1.0) > TAU_ENERGY (-2.9361), independent of T_cal.
     """
     from configs.train_config import T_CAL, TAU_ENERGY, TAU_CONF, TAU_PRIOR
     from configs.classes import CROP_COLS, NOTCROP_COL, NUM_CLASSES
@@ -356,7 +356,8 @@ def test_h4_2_end_to_end_parity_mac_onnx_vs_pytorch():
 
     repo_root = Path(__file__).resolve().parent.parent
     csv_path = repo_root / "splits_v3/test_indist.csv"
-    ckpt_path = repo_root / "artifacts/checkpoints/v3/stage1.pt"
+    v4_ckpt = repo_root / "artifacts/audit/track3/v4_final_deploy/ckpt/best.pt"
+    ckpt_path = v4_ckpt if v4_ckpt.exists() else (repo_root / "artifacts/checkpoints/v3/stage1.pt")
     onnx_path = repo_root / "artifacts/onnx/model_a_fused.onnx"
 
     if not csv_path.exists() or not ckpt_path.exists() or not onnx_path.exists():

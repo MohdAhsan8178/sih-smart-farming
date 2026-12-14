@@ -256,6 +256,67 @@ def test_v4_final_deploy_missing_openset_sets_null_tau_energy_honestly(tmp_path:
     assert summary["calibration"]["TAU_ENERGY"] is None
 
 
+def test_v4_final_deploy_fixes_symbolic_output_batch_dim_without_onnxsim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scripts.train_v4_final_deploy as deploy_mod
+
+    fx = _build_synthetic_v4_fixture(tmp_path, include_openset=False)
+    monkeypatch.setattr(deploy_mod, "HAS_ONNXSIM", False)
+    monkeypatch.setattr(deploy_mod, "onnxsim", None)
+
+    orig_export = deploy_mod.export_onnx
+
+    def export_with_symbolic_output_dim(*args, **kwargs):
+        fused_model, raw_onnx_path = orig_export(*args, **kwargs)
+        proto = onnx.load(str(raw_onnx_path))
+        dim0 = proto.graph.output[0].type.tensor_type.shape.dim[0]
+        dim0.dim_value = 0
+        dim0.dim_param = "Gemmlogits_dim_0"
+        onnx.save(proto, str(raw_onnx_path))
+        return fused_model, raw_onnx_path
+
+    monkeypatch.setattr(deploy_mod, "export_onnx", export_with_symbolic_output_dim)
+
+    summary = deploy_mod.run_v4_final_deploy(
+        exp_id="v4_deploy_sym_fix",
+        transform_preset="e1_color_illum",
+        e2_bg_rand=False,
+        e4_source_balanced=True,
+        seed=42,
+        epochs=1,
+        batch_size=4,
+        num_workers=0,
+        max_steps=1,
+        pretrained=False,
+        device="cpu",
+        v3_root=fx["v3_root"],
+        v4_tar=fx["v4_tar"],
+        v4_all_csv=fx["v4_all_csv"],
+        openset_dir=None,
+        output_dir=fx["out_dir"],
+        val_frac=0.20,
+        max_val_onnx_samples=20,
+        onnx_batch=9,
+        onnx_opset=13,
+        use_wandb=False,
+    )
+
+    assert summary["onnx"]["onnxsim_used"] is False
+    assert summary["onnx"]["input_shape"] == [9, 224, 224, 3]
+    assert summary["onnx"]["output_shape"] == [9, 29]
+    onnx_path = Path(summary["onnx"]["onnx_path"])
+    fixed_proto = onnx.load(str(onnx_path))
+    onnx.checker.check_model(fixed_proto)
+    out_dim0 = fixed_proto.graph.output[0].type.tensor_type.shape.dim[0]
+    assert out_dim0.dim_value == 9
+    assert out_dim0.dim_param == ""
+    assert summary["onnx"]["parity_checks"]["check_1_max_diff_bgr"] < 1e-4
+    assert summary["onnx"]["parity_checks"]["check_2_delta_f1"] <= 1e-3
+    assert summary["onnx"]["parity_checks"]["check_3_max_abs_diff"] < 1e-4
+    assert summary["onnx"]["parity_checks"]["check_3_min_cosine_sim"] > 0.99999
+
+
 def test_kaggle_v4_final_deploy_metadata_and_ast() -> None:
     kdir = REPO_ROOT / "kaggle" / "track3_v4_final_deploy"
     meta_path = kdir / "kernel-metadata.json"

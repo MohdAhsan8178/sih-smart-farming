@@ -381,6 +381,52 @@ def _extract_openset_logits(
     return np.concatenate(logits_list, axis=0)
 
 
+def _finalize_static_onnx_shapes(onnx_path: Path, expected_batch: int) -> bool:
+    """Resolve symbolic ONNX output batch dimensions when onnxsim is unavailable or leaves dim_0 symbolic.
+
+    Runs ONNX shape inference and, if any output tensor still has dim_value == 0 with a
+    symbolic dim_param while input[0] batch dim matches expected_batch, pins the output
+    batch dim to expected_batch, validates via onnx.checker.check_model, and overwrites
+    onnx_path. Returns True if onnx_path was updated.
+    """
+    orig_proto = onnx.load(str(onnx_path))
+    orig_out_dims = [
+        [(int(d.dim_value), str(d.dim_param)) for d in out.type.tensor_type.shape.dim]
+        for out in orig_proto.graph.output
+    ]
+
+    inferred_proto = onnx.shape_inference.infer_shapes(orig_proto)
+    in_dims = (
+        inferred_proto.graph.input[0].type.tensor_type.shape.dim
+        if len(inferred_proto.graph.input) > 0
+        else []
+    )
+    in_batch = int(in_dims[0].dim_value) if len(in_dims) > 0 else 0
+
+    pinned = False
+    if in_batch == int(expected_batch):
+        for out_tensor in inferred_proto.graph.output:
+            out_dims = out_tensor.type.tensor_type.shape.dim
+            if len(out_dims) > 0 and int(out_dims[0].dim_value) == 0 and str(out_dims[0].dim_param):
+                out_dims[0].dim_value = int(expected_batch)
+                out_dims[0].ClearField("dim_param")
+                pinned = True
+
+    new_out_dims = [
+        [(int(d.dim_value), str(d.dim_param)) for d in out.type.tensor_type.shape.dim]
+        for out in inferred_proto.graph.output
+    ]
+    changed = pinned or (new_out_dims != orig_out_dims)
+    onnx.checker.check_model(inferred_proto)
+    if changed:
+        onnx.save(inferred_proto, str(onnx_path))
+        print(
+            f"[train_v4_final_deploy] Finalized static ONNX output shapes on {onnx_path.name}: {new_out_dims}",
+            flush=True,
+        )
+    return changed
+
+
 def _verify_onnx_contract(
     onnx_path: Path,
     expected_batch: int,
@@ -726,6 +772,8 @@ def run_v4_final_deploy(
                 onnx.save(model_simp, str(sim_onnx))
                 verified_onnx_path = sim_onnx
                 onnxsim_used = True
+
+        _finalize_static_onnx_shapes(verified_onnx_path, expected_batch=onnx_batch)
 
         onnx_contract = _verify_onnx_contract(
             onnx_path=verified_onnx_path,
